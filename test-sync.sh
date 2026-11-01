@@ -4,8 +4,8 @@ cd "$(dirname "$0")"
 mode=${1:-local}
 if [ "$#" -gt 0 ]; then shift; fi
 if [ "$mode" = pi ]; then
-    export COMPOSE_FILE="${COMPOSE_FILE:-compose.yaml:dev/compose.raspios.yaml}"
-    mode=docker
+    export LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)"
+    exec docker compose -f dev/compose.raspios.yaml run --build --rm pi-probe "$@"
 fi
 case "$mode" in
   local) exec python3 tools/run_lab.py "$@" ;;

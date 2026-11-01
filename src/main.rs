@@ -7,7 +7,7 @@ use video_sync::{
 #[derive(Parser)]
 #[command(
     version,
-    about = "Shared-timeline video playback (initial simulation backend)"
+    about = "Shared-timeline video playback coordinator and player"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -18,7 +18,7 @@ struct Cli {
 enum Command {
     /// Serve PREPARE/READY/POLL sessions over TCP JSON lines.
     Coordinator(CoordinatorArgs),
-    /// Follow a shared timeline and record simulated frame dispatches.
+    /// Follow a shared timeline with simulation or optional GStreamer decoding.
     Player(PlayerArgs),
 }
 

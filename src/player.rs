@@ -1,4 +1,5 @@
 use crate::{
+    backend::{self, BackendKind, Decoder},
     clock::{ClockEstimate, VirtualClock, monotonic},
     protocol::{Action, Reply, Request, Session, read_message, write_message},
     timeline::Timeline,
@@ -31,6 +32,12 @@ pub struct PlayerArgs {
     pub drift_ppm: f64,
     #[arg(long, default_value_t = 30.0)]
     pub startup_timeout: f64,
+    #[arg(long, value_enum, default_value = "simulate")]
+    pub backend: BackendKind,
+    #[arg(long, default_value = "media/player-a.mp4")]
+    pub media: PathBuf,
+    #[arg(long, value_enum, default_value = "avdec_h264")]
+    pub decoder: Decoder,
     #[arg(long)]
     pub output: PathBuf,
 }
@@ -92,6 +99,8 @@ pub fn run(args: PlayerArgs) -> Result<()> {
         "startup timeout must be finite and positive"
     );
     let clock = Arc::new(VirtualClock::new(args.offset_ms, args.drift_ppm));
+    let mut backend = backend::create(args.backend, &args.media, args.decoder)?;
+    let measurement = backend.measurement();
     let estimate = Arc::new(Mutex::new(ClockEstimate::default()));
     let deadline = monotonic() + args.startup_timeout;
     let mut session: Option<Session> = None;
@@ -114,14 +123,15 @@ pub fn run(args: PlayerArgs) -> Result<()> {
             Ok(config) => {
                 validate(&config)?;
                 if let Some(previous) = &session {
-                    ensure!(
-                        previous.session_id == config.session_id
-                            && previous.sequence == config.sequence,
-                        "session changed during preparation"
-                    );
-                }
-                if config.start.is_some() {
-                    break config;
+                    let mut expected = previous.clone();
+                    expected.start = config.start;
+                    ensure!(expected == config, "session changed during preparation");
+                    if config.start.is_some() {
+                        break config;
+                    }
+                } else {
+                    // Validation and preroll must precede READY, even for late joins.
+                    backend.prepare(&config, deadline)?;
                 }
                 session = Some(config);
             }
@@ -136,7 +146,7 @@ pub fn run(args: PlayerArgs) -> Result<()> {
     let mut output = BufWriter::new(File::create(&args.output)?);
     write_message(
         &mut output,
-        &json!({"event": "prepared", "node": args.node, "measurement": "scheduler_dispatch", "config": config, "offset_ms": args.offset_ms, "drift_ppm": args.drift_ppm}),
+        &json!({"event": "prepared", "node": args.node, "measurement": measurement, "config": config, "offset_ms": args.offset_ms, "drift_ppm": args.drift_ppm}),
     )?;
     let stop = Arc::new(AtomicBool::new(false));
     let error = Arc::new(Mutex::new(None::<String>));
@@ -207,6 +217,7 @@ pub fn run(args: PlayerArgs) -> Result<()> {
                 ));
                 continue;
             }
+            backend.deliver(target)?;
             let oracle = monotonic(); // Measurement only; never drives frame selection.
             let (loop_number, frame) = timeline.position(target);
             write_message(
@@ -215,9 +226,12 @@ pub fn run(args: PlayerArgs) -> Result<()> {
                 "absolute_frame": target, "loop": loop_number, "frame": frame,
                 "scheduled": timeline.due(target), "oracle": oracle, "error_ms": (oracle - timeline.due(target)) * 1000.0,
                 "clock_error_ms": clock_error * 1000.0, "rtt_ms": rtt * 1000.0, "sync_age_s": age,
-                "dropped": (target - previous - 1).max(0), "measurement": "scheduler_dispatch"}),
+                "dropped": (target - previous - 1).max(0), "measurement": measurement}),
             )?;
             previous = target;
+            if target + 1 < count {
+                backend.prepare_ahead(target)?;
+            }
         }
         write_message(
             &mut output,

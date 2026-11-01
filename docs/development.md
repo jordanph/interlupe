@@ -1,36 +1,12 @@
 # Development lab
 
-The hardware named in the specification is **Raspberry Pi Zero 2 W**. Start
-with Raspberry Pi OS Lite **32-bit**; Buildroot is a later milestone.
+The application is Rust. Python 3.9+ is used only for lab orchestration, reports,
+fixture generation/validation, and standalone Pi diagnostics. The former
+`videosync` Python application has been removed. See [the Rust guide](rust.md)
+for application architecture and backend details.
 
-This repository now has a phase-zero tooling prototype. Python 3.9+ runs the
-lab and deployment tools. The Rust application is now started separately; see
-[the Rust guide](rust.md) for its coordinator and simulated player. Python
-simulation uses only the standard library. GStreamer is loaded only in
-decode/probe modes.
-
-## What is implemented
-
-- Three independent OS processes: coordinator and two players. Docker gives
-  each process its own container; native mode runs them on the Mac.
-- TCP JSON-line control messages; PREPARE, local preparation, READY barrier,
-  immutable session ID/sequence, and a start scheduled three seconds ahead.
-- Absolute, monotonic coordinator timeline at 30 fps, with no reset at loop
-  boundaries. A behind player skips old frame indices; an ahead player waits.
-- Independent injected oscillators: A starts +350 ms with +80 ppm drift;
-  B starts -800 ms with -120 ppm drift. Host/container clocks are never changed.
-- A four-timestamp clock estimator with a recent minimum-RTT filter and bounded
-  corrections. Players continue with their last mapping during an outage.
-- Portable per-direction application-message delay/jitter/loss. Defaults are
-  8 ms ±6 ms uniform delay and 1% message loss in each direction. Lost replies
-  include the case where the server already processed a command. READY is
-  idempotent, so retries cannot reschedule playback.
-- An optional Linux `tc netem` profile for real packet delay/loss and TCP
-  retransmission, rather than application-message faults.
-- JSONL observations and a gated report: median/p95/p99/max skew, loop-boundary
-  skew, clock estimation error, coverage, dropped indices, and delivery error.
-- An optional real GStreamer software-decode lab, aligned MP4 fixtures,
-  validation, and a standalone Pi hardware decode/KMS probe.
+The target hardware is **Raspberry Pi Zero 2 W**, initially running Raspberry Pi
+OS Lite **32-bit**. Buildroot is a later milestone.
 
 ## First run on the Mac
 
@@ -39,126 +15,111 @@ make test
 ./test-sync.sh local
 ```
 
-The default run plays five three-second simulated loops in two independent
-processes. Read `artifacts/local/report.json` and the accompanying JSONL and
-process logs. Artifacts are ignored by Git and each run replaces its own files.
-Use a different output directory to retain a run:
+`make test` runs Rust formatting, Clippy, unit tests, and the remaining Python
+utility tests. The lab builds Rust and launches a coordinator and two independent
+Rust players. They simulate five three-second loops at 30 fps with initial
+clock offsets of +350/-800 ms and drift of +80/-120 ppm. Host clocks are unchanged.
+
+Results are written to `artifacts/local/`: JSONL observations, process logs,
+and a gated `report.json`. Each run replaces its own files; use another directory
+when retaining evidence:
 
 ```sh
 ./test-sync.sh local --duration 60 --output artifacts/long-run
 ./test-sync.sh local --duration 20 --outage-at 8 --outage-for 4 --output artifacts/outage
-./test-sync.sh local --delay-ms 60 --jitter-ms 50 --loss .1 --output artifacts/stress
 ```
 
 Outage timing is relative to process launch, including the preparation lead.
-The native runner pauses the coordinator with SIGSTOP/SIGCONT; it does not pause
-players. A random seed fixes the fault sequence, but OS scheduling means results
-are not bit-for-bit deterministic. Stress profiles can legitimately fail.
+The runner pauses the coordinator with SIGSTOP/SIGCONT while players continue
+using their last clock mapping. The Rust implementation has no injected
+application-message delay/jitter/loss; obsolete Python-only fault flags have
+been removed. Real packet faults remain available through Docker netem.
 
-A run fails if either process fails, a completion record is absent, fewer than
-99% of scheduled frames have corresponding observations, any node misses a
-33 ms delivery deadline, or corresponding-frame skew exceeds 33 ms. A startup
-barrier failure also times out. Missing frames cannot silently improve skew.
-Clock error is reported separately; a sub-5 ms clock offset is an engineering
-target, not currently a lab acceptance gate.
+A run fails for missing/incomplete players, fewer than 99% corresponding frames,
+individual delivery error over 33 ms, or corresponding-frame skew over 33 ms.
+The report also includes loop-boundary skew and clock error. The oracle compares
+same-host monotonic timestamps, not physical display presentation.
 
-## Docker
+## Docker and media fixtures
 
-Install and start Docker Desktop with Compose v2 supporting `docker compose wait`.
-The native ARM64 Debian container build and two-player GStreamer decode lab
-have been verified on Docker Desktop. See `docs/verification.md` for recorded
-results and the separate Raspberry Pi OS Lite 32-bit verification.
+Install Docker Desktop with Compose supporting `docker compose wait`.
+`dev/Dockerfile` builds the Rust application with GStreamer enabled and runs
+feature-enabled Clippy/unit tests. The runtime contains the Rust binary plus
+Python development tools; it contains no Python coordinator or player.
 
 ```sh
 ./test-sync.sh docker
 DURATION=60 ./test-sync.sh docker
 ```
 
-This builds a Debian Bookworm development image with GStreamer, ffprobe/FFmpeg,
-and Python GI bindings. It runs at the host architecture for fast iteration;
-it is **not** a Raspberry Pi OS image or an ARM hardware emulator. No ports are
-published. Results are in `artifacts/docker`; services are removed on exit.
-Only the optional netem profile needs NET_ADMIN. Default players run as your UID.
+Compose runs a coordinator and two Rust players in separate containers. No ports
+are published. Default players run as your UID. Output is in `artifacts/docker/`;
+services are removed on exit. This native Debian Linux lab is not Pi emulation.
 
-Generate two different, aligned 720p, 90-frame H.264 clips, then exercise real
-GStreamer decoding in both containers:
+Generate aligned H.264 fixtures before decode tests:
 
 ```sh
 mkdir -p media
-LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose run --build --rm fixtures
+LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose --profile tools run --build --rm fixtures
 BACKEND=gstreamer ./test-sync.sh docker
+# Decoder integration tests plus a two-player decode run in one container:
+make rust-decode
 ```
 
-Fixture generation refuses to overwrite existing MP4s. With local FFmpeg and
-Linux GStreamer/Python GI dependencies installed, the equivalent commands are:
+With FFmpeg installed locally, `make fixtures` generates the same clips.
+Generation refuses to overwrite existing MP4s. Validate an existing set with:
 
 ```sh
-make fixtures
 python3 tools/media.py validate media/player-a.mp4 media/player-b.mp4
+```
+
+The fixture validator in `tools/media_validation.py` checks H.264, constant 30 fps
+from frame zero, no B frames, first keyframe, and matching frame counts,
+dimensions, and keyframe positions across files. The Rust player separately
+validates its media and prerolls before READY. This is intentionally strict
+initial media tooling, not a general transcoder.
+
+On a host with GStreamer development libraries/plugins installed:
+
+```sh
 ./test-sync.sh local --backend gstreamer
 ```
 
-The validator checks every decoded timestamp for constant 30 fps starting at
-zero, H.264, disabled B frames, frame count, dimensions, first keyframe, and
-matching keyframe indices across clips. Generated fixtures use baseline H.264,
-720p, keyframes every 30 frames, and no audio. This is a deliberately strict
-initial fixture format, not a general media transcoder.
+The backend measures decoded-frame delivery through a bounded appsink. It
+retains at most two tail samples while seeking/prerolling the next loop.
+Neither decode mode nor the resulting report measures HDMI presentation.
 
-GStreamer mode uses `avdec_h264` and an appsink limited to four decoded buffers.
-It delivers the corresponding decoded frame at each timeline slot and checks
-frame PTS. Near each loop boundary it retains up to two final samples and
-seeks/prerolls the next loop before frame zero is due. This bounded lookahead
-avoids paying the full seek cost at frame zero's deadline. The report calls this
-`decoded_frame_delivery`; it does **not** mean HDMI presentation. Decode stalls
-and non-seamless seeks can fail the lab, which is useful baseline evidence.
-
-To exercise kernel networking instead of application faults:
+## Network faults
 
 ```sh
 COMPOSE_FILE=compose.yaml:dev/compose.netem.yaml ./test-sync.sh docker
 ```
 
-Each player has 8 ms ±6 ms normally distributed egress delay and 1% packet loss.
-This profile disables application faults and uses root inside those containers
-for `tc`; the coordinator is unaffected. Replies have no added kernel delay,
-so this also introduces path asymmetry. It can expose estimator bias. You can
-also pause the coordinator from another terminal during a longer Docker run:
+This applies 8 ms ±6 ms normally distributed egress delay and 1% packet loss to
+each player's container. Only those containers use root and NET_ADMIN for `tc`.
+The coordinator is unaffected; the asymmetric path can bias clock estimates and
+cause the report to fail. During a longer run you can also use
+`docker compose pause coordinator` and `docker compose unpause coordinator`.
 
-```sh
-docker compose pause coordinator
-# Wait a few seconds while players continue.
-docker compose unpause coordinator
-```
+## Official Pi OS diagnostic container
 
-## Official Raspberry Pi OS Lite 32-bit userspace
-
-The optional Pi profile builds from the **official 2026-10-06 Raspberry Pi OS
-Lite 32-bit (Trixie) disk image**, rather than relabeling Debian as Pi OS. The
-Docker build verifies the upstream SHA-256, extracts its Linux partition with
-`debugfs` in a native build stage, and installs GStreamer inside the resulting
-ARM32 root filesystem. The compressed download is approximately 544 MiB; allow
-several GB of Docker disk space for extraction and build caching.
-
-After generating the fixtures above:
+`dev/Dockerfile.raspios` retains the official 2026-10-06 Raspberry Pi OS Lite
+32-bit rootfs extraction and checksum verification. It now contains only Python
+hardware diagnostics and fixture tools. The Rust binary is not cross-compiled
+or installed by this image.
 
 ```sh
 make pi
-# Equivalent:
-BACKEND=gstreamer ./test-sync.sh pi
+# Equivalent standalone software-decode probe (requires generated media):
+./test-sync.sh pi
 ```
 
-`dev/compose.raspios.yaml` selects `linux/arm/v7` for every service. Docker Desktop
-uses CPU emulation where required. It retains the official OS package sources,
-Python, and libraries; firmware/kernel modules are omitted from the container.
-The source URL and checksum are pinned in `dev/Dockerfile.raspios`. To update
-the release, change both build arguments together and repeat verification.
-
-This runs the real Pi OS **userspace**, not a booted Pi disk image. Docker uses
-its Linux VM kernel, not the Pi kernel, and it does not emulate the Zero 2 W's
-VideoCore H.264 decoder, HDMI, Wi-Fi, or boot process. The lab still explicitly
-uses `avdec_h264` software decoding. Timing under CPU emulation is diagnostic,
-not a prediction of real Pi hardware performance. The default Debian lab stays
-available as the faster development loop.
+This builds/runs `pi-probe` from `dev/compose.raspios.yaml` as `linux/arm/v7`.
+It is a single-device software-decode diagnostic, not a synchronized application
+session. The download/extraction needs several GB of Docker disk space.
+Docker supplies its Linux VM kernel; the Pi firmware, decoder, HDMI, Wi-Fi,
+and boot process are not emulated. Physical hardware deployment of the Rust
+application remains separate work.
 
 ## Measurement boundaries
 
@@ -216,7 +177,7 @@ configure a GstNetClientClock.
    tools/pi.sh display pi@video-a.local
    ```
 
-`deploy` copies application modules, the probe, and local media into
+`deploy` copies the standalone diagnostic probe, its media validator, and local media into
 `~/video-sync` over SSH/rsync; it does not install packages, change clock settings,
 or restart services. SSH destinations must be explicit. It never uses rsync
 `--delete`. The probe uses `player-a.mp4` by default; deploy it to both devices
@@ -244,7 +205,7 @@ step. An isolated master needs an intentional local reference configuration;
 clients must point to it rather than relying on Internet pools. Verify
 `chronyc tracking` and `chronyc sources -v` on every device before timing tests.
 Do not run competing time daemons or step clocks during a playback experiment.
-No Chrony configuration is installed automatically by this prototype.
+No Chrony configuration is installed automatically.
 
 ## Next milestones
 

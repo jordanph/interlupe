@@ -10,7 +10,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from videosync.report import analyze
+from tools.report import analyze
 import json
 
 
@@ -20,23 +20,23 @@ def main():
     parser.add_argument("--frames", type=int, default=90)
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts" / "local")
     parser.add_argument("--backend", choices=("simulate", "gstreamer"), default="simulate")
-    parser.add_argument("--implementation", choices=("python", "rust"), default="python")
-    parser.add_argument("--delay-ms", type=float, default=8)
-    parser.add_argument("--jitter-ms", type=float, default=6)
-    parser.add_argument("--loss", type=float, default=.01)
+    parser.add_argument("--rust-binary", type=Path, help="use an existing Rust binary instead of building")
+    parser.add_argument("--decoder", choices=("avdec_h264", "v4l2h264dec"), default="avdec_h264")
     parser.add_argument("--outage-at", type=float, help="seconds after startup to pause coordinator (Unix)")
     parser.add_argument("--outage-for", type=float, default=2)
     args = parser.parse_args()
     if args.duration <= 0 or args.frames <= 0:
         parser.error("duration and frames must be positive")
-    if args.implementation == "rust" and args.backend != "simulate":
-        parser.error("the initial Rust player supports simulation only")
-    rust_binary = None
-    if args.implementation == "rust":
-        if any(arg.partition("=")[0] in ("--delay-ms", "--jitter-ms", "--loss") for arg in sys.argv):
-            parser.error("message impairment is currently supported by the Python implementation only")
-        print("Rust simulation: real TCP, no injected message delay/jitter/loss.", flush=True)
-        subprocess.run(["cargo", "build", "--locked"], cwd=ROOT, check=True)
+    print(f"Rust {args.backend}: real TCP, no injected message delay/jitter/loss.", flush=True)
+    if args.rust_binary:
+        rust_binary = str(args.rust_binary.resolve())
+        if not os.access(rust_binary, os.X_OK):
+            parser.error("--rust-binary must name an executable")
+    else:
+        command = ["cargo", "build", "--locked"]
+        if args.backend == "gstreamer":
+            command += ["--features", "gstreamer"]
+        subprocess.run(command, cwd=ROOT, check=True)
         metadata = json.loads(subprocess.check_output(
             ["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=ROOT))
         rust_binary = str(Path(metadata["target_directory"]) / "debug" / "video-sync")
@@ -45,29 +45,26 @@ def main():
         sock.bind(("127.0.0.1", 0))
         address = f"127.0.0.1:{sock.getsockname()[1]}"
     processes, logs = [], []
-    def spawn(name, module, extra):
+    def spawn(name, subcommand, extra):
         log = (args.output / f"{name}.log").open("w")
         logs.append(log)
-        command = ([rust_binary, module.rsplit(".", 1)[-1]] if rust_binary else
-                   [sys.executable, "-m", module])
+        command = [rust_binary, subcommand]
         proc = subprocess.Popen(command + extra,
                                 cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         processes.append(proc)
         return proc
     try:
-        coordinator = spawn("coordinator", "videosync.coordinator", ["--listen", address,
+        coordinator = spawn("coordinator", "coordinator", ["--listen", address,
             "--duration", str(args.duration), "--frames", str(args.frames)])
         players = []
-        for name, offset, drift, seed in [("player-a", 350, 80, 1), ("player-b", -800, -120, 2)]:
+        for name, offset, drift in [("player-a", 350, 80), ("player-b", -800, -120)]:
             (args.output / f"{name}.jsonl").unlink(missing_ok=True)
             options = ["--node", name,
                 "--coordinator", address, "--offset-ms", str(offset), "--drift-ppm", str(drift),
-                "--output", str(args.output.resolve() / f"{name}.jsonl")]
-            if not rust_binary:
-                options += ["--seed", str(seed), "--delay-ms", str(args.delay_ms),
-                            "--jitter-ms", str(args.jitter_ms), "--loss", str(args.loss),
-                            "--backend", args.backend, "--media", str(ROOT / "media" / f"{name}.mp4")]
-            players.append(spawn(name, "videosync.player", options))
+                "--output", str(args.output.resolve() / f"{name}.jsonl"),
+                "--backend", args.backend, "--decoder", args.decoder,
+                "--media", str(ROOT / "media" / f"{name}.mp4")]
+            players.append(spawn(name, "player", options))
         started = time.monotonic()
         paused_until = None
         injected = False

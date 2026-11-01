@@ -1,5 +1,7 @@
+pub mod backend;
 pub mod clock;
 pub mod coordinator;
+pub mod media;
 pub mod player;
 pub mod protocol;
 pub mod timeline;

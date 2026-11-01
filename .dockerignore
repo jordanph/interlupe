@@ -2,3 +2,4 @@
 artifacts
 media
 **/__pycache__
+target

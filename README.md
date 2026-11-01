@@ -1,6 +1,6 @@
-Rust application: see [docs/rust.md](docs/rust.md). Start with `make rust-check` and `make rust-lab` for the initial coordinator and simulated players.
+Rust application: see [docs/rust.md](docs/rust.md). Run `make test` and `./test-sync.sh local`. After generating media fixtures, `make rust-decode` builds and tests the optional GStreamer decoder in Docker.
 
-Development prototype: see [docs/development.md](docs/development.md) for the local/Docker sync lab, GStreamer fixtures, and Raspberry Pi OS Lite 32-bit probes. Start with `make test` and `./test-sync.sh local`. The optional `make pi` target runs the official Raspberry Pi OS Lite 32-bit userspace with GStreamer under Docker; generate the media fixtures first as described in the guide.
+Development tools and Pi diagnostics: see [docs/development.md](docs/development.md). The coordinator and player are Rust; Python is retained only for development utilities and standalone hardware probes. `make pi` runs a single-device diagnostic in official Pi OS Lite 32-bit userspace.
 
 Project: Frame-Synchronised Raspberry Pi Video Playback System
 1. Project Overview

@@ -12,9 +12,8 @@ fi
 case "$host" in -*|*[!a-zA-Z0-9_@.:-]*) echo 'Invalid SSH destination' >&2; exit 2 ;; esac
 case "$action" in
   deploy)
-    ssh "$host" 'mkdir -p ~/video-sync/tools ~/video-sync/videosync ~/video-sync/media'
-    rsync -az videosync/ "$host:video-sync/videosync/"
-    rsync -az tools/pi_probe.py "$host:video-sync/tools/"
+    ssh "$host" 'mkdir -p ~/video-sync/tools ~/video-sync/media'
+    rsync -az tools/__init__.py tools/pi_probe.py tools/media_validation.py "$host:video-sync/tools/"
     rsync -az media/ "$host:video-sync/media/"
     ;;
   decode) ssh "$host" 'cd ~/video-sync && /usr/bin/python3 tools/pi_probe.py media/player-a.mp4 --mode decode' ;;

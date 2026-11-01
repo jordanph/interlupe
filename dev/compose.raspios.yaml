@@ -1,18 +1,14 @@
-x-pi: &pi
-  image: video-sync-raspios:2026-10-06
-  platform: linux/arm/v7
-  build:
-    context: .
-    dockerfile: dev/Dockerfile.raspios
-
+# Standalone Pi OS diagnostics, not a synchronized Rust application deployment.
 services:
-  coordinator:
-    <<: *pi
-  player-a:
-    <<: *pi
-  player-b:
-    <<: *pi
-  report:
-    <<: *pi
-  fixtures:
-    <<: *pi
+  pi-probe:
+    image: video-sync-raspios:2026-10-06
+    platform: linux/arm/v7
+    build:
+      context: ..
+      dockerfile: dev/Dockerfile.raspios
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    volumes:
+      - ../media:/app/media:ro
+    environment:
+      XDG_CACHE_HOME: /tmp/video-sync-cache
+    command: [python3, tools/pi_probe.py, media/player-a.mp4, --mode, decode, --decoder, avdec_h264]
