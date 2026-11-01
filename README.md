@@ -1,3 +1,5 @@
+Rust application: see [docs/rust.md](docs/rust.md). Start with `make rust-check` and `make rust-lab` for the initial coordinator and simulated players.
+
 Development prototype: see [docs/development.md](docs/development.md) for the local/Docker sync lab, GStreamer fixtures, and Raspberry Pi OS Lite 32-bit probes. Start with `make test` and `./test-sync.sh local`. The optional `make pi` target runs the official Raspberry Pi OS Lite 32-bit userspace with GStreamer under Docker; generate the media fixtures first as described in the guide.
 
 Project: Frame-Synchronised Raspberry Pi Video Playback System

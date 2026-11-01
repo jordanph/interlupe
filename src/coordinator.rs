@@ -1,0 +1,184 @@
+use crate::{
+    clock::monotonic,
+    protocol::{Action, Reply, Request, Session, read_message, write_message},
+};
+use anyhow::{Result, ensure};
+use clap::Args;
+use serde_json::json;
+use std::{
+    collections::BTreeSet,
+    io::BufReader,
+    net::{TcpListener, TcpStream},
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
+
+#[derive(Debug, Args)]
+pub struct CoordinatorArgs {
+    #[arg(long, default_value = "127.0.0.1:9400")]
+    pub listen: String,
+    #[arg(long, value_delimiter = ',', default_value = "player-a,player-b")]
+    pub nodes: Vec<String>,
+    #[arg(long, default_value_t = 30)]
+    pub fps: u32,
+    #[arg(long, default_value_t = 90)]
+    pub frames: u32,
+    #[arg(long, default_value_t = 15.0)]
+    pub duration: f64,
+    #[arg(long, default_value_t = 3.0)]
+    pub lead: f64,
+}
+
+pub struct State {
+    nodes: BTreeSet<String>,
+    ready: BTreeSet<String>,
+    config: Session,
+    lead: f64,
+}
+
+impl State {
+    pub fn new(args: &CoordinatorArgs) -> Result<Self> {
+        ensure!(
+            args.fps > 0 && args.frames > 0,
+            "fps and frames must be positive"
+        );
+        ensure!(
+            args.duration.is_finite()
+                && args.duration > 0.0
+                && args.lead.is_finite()
+                && args.lead > 0.0,
+            "duration and lead must be finite and positive"
+        );
+        let nodes: BTreeSet<_> = args.nodes.iter().cloned().collect();
+        ensure!(
+            !nodes.is_empty()
+                && nodes.len() == args.nodes.len()
+                && nodes.iter().all(|n| !n.trim().is_empty()),
+            "nodes must be nonempty and unique"
+        );
+        Ok(Self {
+            nodes,
+            ready: BTreeSet::new(),
+            lead: args.lead,
+            config: Session {
+                session_id: uuid::Uuid::new_v4().to_string(),
+                sequence: 1,
+                fps: args.fps,
+                frames: args.frames,
+                duration: args.duration,
+                start: None,
+            },
+        })
+    }
+
+    pub fn reply(&mut self, request: Request, received: f64) -> Result<Reply> {
+        ensure!(self.nodes.contains(&request.node), "unknown node");
+        if matches!(request.action, Action::Ready) {
+            ensure!(
+                request.session_id.as_ref() == Some(&self.config.session_id),
+                "stale session"
+            );
+            ensure!(
+                request.sequence == Some(self.config.sequence),
+                "stale sequence"
+            );
+            ensure!(
+                request.fps == Some(self.config.fps) && request.frames == Some(self.config.frames),
+                "media timeline mismatch"
+            );
+            self.ready.insert(request.node);
+            if self.ready == self.nodes && self.config.start.is_none() {
+                self.config.start = Some(monotonic() + self.lead);
+                println!(
+                    "{}",
+                    json!({"event": "start_scheduled", "config": self.config})
+                );
+            }
+        }
+        Ok(Reply {
+            config: self.config.clone(),
+            ready: self.ready.iter().cloned().collect(),
+            received,
+            sent: monotonic(),
+        })
+    }
+}
+
+fn handle(mut stream: TcpStream, state: &Mutex<State>) -> Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    let request = read_message::<Request>(BufReader::new(stream.try_clone()?));
+    let received = monotonic();
+    let result = request.and_then(|r| state.lock().unwrap().reply(r, received));
+    match result {
+        Ok(reply) => write_message(&mut stream, &reply),
+        Err(error) => write_message(&mut stream, &json!({"error": error.to_string()})),
+    }
+}
+
+pub fn run(args: CoordinatorArgs) -> Result<()> {
+    let state = Arc::new(Mutex::new(State::new(&args)?));
+    let listener = TcpListener::bind(&args.listen)?;
+    println!(
+        "{}",
+        json!({"event": "listening", "address": listener.local_addr()?.to_string()})
+    );
+    // Bound connection workers so a slow or broken peer cannot create unbounded threads.
+    let mut workers = Vec::new();
+    for stream in listener.incoming() {
+        workers.retain(|worker: &thread::JoinHandle<()>| !worker.is_finished());
+        let stream = stream?;
+        if workers.len() >= 32 {
+            continue;
+        }
+        let state = Arc::clone(&state);
+        workers.push(thread::spawn(move || {
+            if let Err(error) = handle(stream, &state) {
+                eprintln!("connection: {error:#}");
+            }
+        }));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn state() -> State {
+        State::new(&CoordinatorArgs {
+            listen: "127.0.0.1:0".into(),
+            nodes: vec!["a".into(), "b".into()],
+            fps: 30,
+            frames: 90,
+            duration: 15.0,
+            lead: 3.0,
+        })
+        .unwrap()
+    }
+    #[test]
+    fn barrier_and_retries_never_reschedule() {
+        let mut s = state();
+        let a = Request::new("a", Action::Ready, Some(&s.config));
+        assert!(s.reply(a, 0.0).unwrap().config.start.is_none());
+        let b = Request::new("b", Action::Ready, Some(&s.config));
+        let start = s.reply(b, 0.0).unwrap().config.start.unwrap();
+        let a = Request::new("a", Action::Ready, Some(&s.config));
+        assert_eq!(s.reply(a, 0.0).unwrap().config.start, Some(start));
+    }
+    #[test]
+    fn rejects_stale_unknown_and_mismatched_nodes() {
+        let mut s = state();
+        for field in 0..4 {
+            let mut r = Request::new("a", Action::Ready, Some(&s.config));
+            match field {
+                0 => r.session_id = Some("stale".into()),
+                1 => r.sequence = Some(0),
+                2 => r.frames = Some(180),
+                _ => r.node = "stranger".into(),
+            }
+            assert!(s.reply(r, 0.0).is_err());
+        }
+        assert!(s.ready.is_empty());
+    }
+}

@@ -4,9 +4,10 @@ The hardware named in the specification is **Raspberry Pi Zero 2 W**. Start
 with Raspberry Pi OS Lite **32-bit**; Buildroot is a later milestone.
 
 This repository now has a phase-zero tooling prototype. Python 3.9+ runs the
-lab and deployment tools. It does not settle the production player language
-or replace the proposed Rust coordinator. Simulation uses only the standard
-library. GStreamer is loaded only in decode/probe modes.
+lab and deployment tools. The Rust application is now started separately; see
+[the Rust guide](rust.md) for its coordinator and simulated player. Python
+simulation uses only the standard library. GStreamer is loaded only in
+decode/probe modes.
 
 ## What is implemented
 
