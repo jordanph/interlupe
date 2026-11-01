@@ -1,0 +1,18 @@
+x-pi: &pi
+  image: video-sync-raspios:2026-10-06
+  platform: linux/arm/v7
+  build:
+    context: .
+    dockerfile: dev/Dockerfile.raspios
+
+services:
+  coordinator:
+    <<: *pi
+  player-a:
+    <<: *pi
+  player-b:
+    <<: *pi
+  report:
+    <<: *pi
+  fixtures:
+    <<: *pi

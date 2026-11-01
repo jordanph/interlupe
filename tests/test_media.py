@@ -1,0 +1,40 @@
+import json
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from videosync.media import inspect
+
+
+class MediaTests(unittest.TestCase):
+    def fixture(self):
+        return dict(streams=[dict(codec_name="h264", width=1280, height=720,
+            avg_frame_rate="30/1", r_frame_rate="30/1")],
+            frames=[dict(best_effort_timestamp_time=f"{i / 30:.6f}",
+                key_frame=int(i == 0), pict_type="I" if i == 0 else "P") for i in range(90)])
+
+    def inspect_fixture(self, data):
+        with patch("videosync.media.subprocess.run", return_value=subprocess.CompletedProcess(
+                args=[], returncode=0, stdout=json.dumps(data))):
+            return inspect("fixture.mp4")
+
+    def test_valid_timestamp_rounding_and_frame_count(self):
+        result = self.inspect_fixture(self.fixture())
+        self.assertEqual(result["frames"], 90)
+        self.assertEqual(result["keyframes"], [0])
+
+    def test_average_rate_does_not_hide_variable_frame_timestamps(self):
+        data = self.fixture()
+        data["frames"][40]["best_effort_timestamp_time"] = "1.35"
+        with self.assertRaisesRegex(ValueError, "non-constant"):
+            self.inspect_fixture(data)
+
+    def test_b_frames_and_nonzero_origin_rejected(self):
+        data = self.fixture()
+        data["frames"][2]["pict_type"] = "B"
+        with self.assertRaisesRegex(ValueError, "B frames"):
+            self.inspect_fixture(data)
+        data = self.fixture()
+        data["frames"][0]["best_effort_timestamp_time"] = "0.1"
+        with self.assertRaisesRegex(ValueError, "nonzero"):
+            self.inspect_fixture(data)

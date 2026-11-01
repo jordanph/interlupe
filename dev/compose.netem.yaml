@@ -1,0 +1,15 @@
+# Use with COMPOSE_FILE=compose.yaml:dev/compose.netem.yaml (macOS/Linux).
+# Disable application faults to exercise kernel TCP retransmission instead.
+services:
+  player-a:
+    user: '0:0'
+    cap_add: [NET_ADMIN]
+    environment:
+      NETEM: '1'
+    command: [python3, -m, videosync.player, --node, player-a, --coordinator, 'coordinator:9400', --offset-ms, '350', --drift-ppm, '80', --delay-ms, '0', --jitter-ms, '0', --loss, '0', --backend, '${BACKEND:-simulate}', --media, /media/player-a.mp4, --output, /artifacts/player-a.jsonl]
+  player-b:
+    user: '0:0'
+    cap_add: [NET_ADMIN]
+    environment:
+      NETEM: '1'
+    command: [python3, -m, videosync.player, --node, player-b, --coordinator, 'coordinator:9400', --offset-ms, '-800', --drift-ppm, '-120', --delay-ms, '0', --jitter-ms, '0', --loss, '0', --backend, '${BACKEND:-simulate}', --media, /media/player-b.mp4, --output, /artifacts/player-b.jsonl]

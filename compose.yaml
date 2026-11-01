@@ -1,0 +1,33 @@
+x-node: &node
+  build:
+    context: .
+    dockerfile: dev/Dockerfile
+  user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+  volumes:
+    - ./artifacts/docker:/artifacts
+    - ./media:/media:ro
+  environment:
+    PYTHONDONTWRITEBYTECODE: "1"
+
+services:
+  coordinator:
+    <<: *node
+    command: [python3, -m, videosync.coordinator, --listen, '0.0.0.0:9400', --duration, '${DURATION:-15}', --frames, '90']
+  player-a:
+    <<: *node
+    depends_on: [coordinator]
+    command: [python3, -m, videosync.player, --node, player-a, --coordinator, 'coordinator:9400', --offset-ms, '350', --drift-ppm, '80', --seed, '1', --delay-ms, '${DELAY_MS:-8}', --jitter-ms, '${JITTER_MS:-6}', --loss, '${LOSS:-0.01}', --backend, '${BACKEND:-simulate}', --media, /media/player-a.mp4, --output, /artifacts/player-a.jsonl]
+  player-b:
+    <<: *node
+    depends_on: [coordinator]
+    command: [python3, -m, videosync.player, --node, player-b, --coordinator, 'coordinator:9400', --offset-ms, '-800', --drift-ppm, '-120', --seed, '2', --delay-ms, '${DELAY_MS:-8}', --jitter-ms, '${JITTER_MS:-6}', --loss, '${LOSS:-0.01}', --backend, '${BACKEND:-simulate}', --media, /media/player-b.mp4, --output, /artifacts/player-b.jsonl]
+  report:
+    <<: *node
+    profiles: [tools]
+    command: [python3, -m, videosync.report, /artifacts/player-a.jsonl, /artifacts/player-b.jsonl, --output, /artifacts/report.json]
+  fixtures:
+    <<: *node
+    profiles: [tools]
+    volumes:
+      - ./media:/media
+    command: [python3, tools/media.py, generate, /media]

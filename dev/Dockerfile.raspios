@@ -1,0 +1,31 @@
+# The extractor runs natively; only the final real armhf userspace is emulated.
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS extract
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl e2fsprogs python3 \
+    && rm -rf /var/lib/apt/lists/*
+ARG PI_IMAGE_URL=https://downloads.raspberrypi.com/raspios_lite_armhf/images/raspios_lite_armhf-2026-10-06/2026-10-06-raspios-trixie-armhf-lite.img.xz
+ARG PI_IMAGE_SHA256=2c302771f34c67a0b7ae7aa2e0dcdd3eac660504be59193c011ba79d412e1632
+COPY tools/extract_pi_rootfs.py /extract.py
+RUN curl --fail --location --retry 3 "$PI_IMAGE_URL" -o /tmp/pi.img.xz \
+    && echo "$PI_IMAGE_SHA256  /tmp/pi.img.xz" | sha256sum -c - \
+    && python3 /extract.py /tmp/pi.img.xz /rootfs \
+    && rm /tmp/pi.img.xz
+
+FROM scratch
+COPY --from=extract /rootfs /
+LABEL org.opencontainers.image.title="Raspberry Pi OS Lite 32-bit GStreamer lab" \
+      org.opencontainers.image.description="Official 2026-10-06 Lite rootfs; Docker kernel, no Pi firmware or hardware emulation"
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# Package installs must not attempt to start daemons inside the container.
+RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
+    && chmod +x /usr/sbin/policy-rc.d \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    python3 python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-tools \
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+    gstreamer1.0-plugins-bad gstreamer1.0-libav ffmpeg iproute2 \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY videosync /app/videosync
+COPY tools /app/tools
+COPY dev/netem.sh /app/dev/netem.sh
+ENTRYPOINT ["/app/dev/netem.sh"]

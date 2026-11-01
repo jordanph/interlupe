@@ -1,0 +1,28 @@
+"""Strict, intentionally small fixture validator. No audio in lab fixtures."""
+import json
+import subprocess
+from fractions import Fraction
+
+
+def inspect(path):
+    result = subprocess.run([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams",
+        "-show_frames", "-show_entries",
+        "stream=codec_name,width,height,avg_frame_rate,r_frame_rate:frame=best_effort_timestamp_time,key_frame,pict_type",
+        "-of", "json", str(path)], check=True, capture_output=True, text=True)
+    data = json.loads(result.stdout)
+    if len(data.get("streams", [])) != 1 or not data.get("frames"):
+        raise ValueError("expected a video stream containing frames")
+    stream, frames = data["streams"][0], data["frames"]
+    fps = Fraction(stream["avg_frame_rate"])
+    if stream["codec_name"] != "h264" or fps != 30 or Fraction(stream["r_frame_rate"]) != fps:
+        raise ValueError("initial fixtures require H.264 at constant 30 fps")
+    for index, frame in enumerate(frames):
+        if frame["pict_type"] == "B":
+            raise ValueError("initial fixtures must disable B frames")
+        if abs(float(frame["best_effort_timestamp_time"]) - index / float(fps)) > 0.00001:
+            raise ValueError("non-constant timestamps or nonzero first timestamp")
+    if not frames[0]["key_frame"]:
+        raise ValueError("first frame must be a keyframe")
+    return dict(fps=int(fps), frames=len(frames), width=stream["width"],
+                height=stream["height"], keyframes=[i for i, f in enumerate(frames) if f["key_frame"]])

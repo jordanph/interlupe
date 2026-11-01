@@ -1,0 +1,4 @@
+.git
+artifacts
+media
+**/__pycache__
