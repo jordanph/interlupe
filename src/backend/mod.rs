@@ -7,11 +7,15 @@ use crate::protocol::Session;
 
 #[cfg(feature = "gstreamer")]
 mod decode;
+#[cfg(feature = "gstreamer")]
+mod display;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum BackendKind {
     Simulate,
     Gstreamer,
+    /// Submit timeline-selected decoded frames directly to DRM/KMS HDMI output.
+    Kms,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -36,6 +40,9 @@ pub trait PlaybackBackend {
     fn prepare(&mut self, session: &Session, deadline: f64) -> Result<()>;
     fn deliver(&mut self, absolute: i64) -> Result<()>;
     fn prepare_ahead(&mut self, absolute: i64) -> Result<()>;
+    fn finish(&mut self) -> Result<Option<serde_json::Value>> {
+        Ok(None)
+    }
 }
 
 struct Simulation;
@@ -62,10 +69,13 @@ pub fn create(
 ) -> Result<Box<dyn PlaybackBackend>> {
     match kind {
         BackendKind::Simulate => Ok(Box::new(Simulation)),
-        BackendKind::Gstreamer => {
+        BackendKind::Gstreamer | BackendKind::Kms => {
             #[cfg(feature = "gstreamer")]
             {
-                Ok(Box::new(decode::GstDecode::new(path, decoder)?))
+                match kind {
+                    BackendKind::Kms => Ok(Box::new(display::GstDisplay::new(path, decoder)?)),
+                    _ => Ok(Box::new(decode::GstDecode::new(path, decoder)?)),
+                }
             }
             #[cfg(not(feature = "gstreamer"))]
             {

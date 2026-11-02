@@ -115,6 +115,31 @@ impl GstDecode {
         self.first = Some(self.pull(2.0)?);
         self.validate_pts(self.first.as_ref().unwrap(), 0)
     }
+
+    pub(super) fn caps(&self) -> Result<gst::Caps> {
+        self.first
+            .as_ref()
+            .and_then(|sample| sample.caps())
+            .map(ToOwned::to_owned)
+            .context("prepared decoder sample has no caps")
+    }
+
+    /// Retain the selected sample's memory and video metadata for display.
+    pub(super) fn sample(&mut self, absolute: i64) -> Result<gst::Sample> {
+        self.check_error()?;
+        self.tail.retain(|&key, _| key >= absolute);
+        if let Some(sample) = self.tail.remove(&absolute) {
+            return Ok(sample);
+        }
+        let (loop_number, index) = (absolute / self.frame_count, absolute % self.frame_count);
+        if loop_number != self.loop_number {
+            self.seek_loop(loop_number)?;
+        }
+        while self.next_index < index {
+            self.take_next()?;
+        }
+        self.take_next()
+    }
 }
 
 impl PlaybackBackend for GstDecode {
@@ -142,18 +167,7 @@ impl PlaybackBackend for GstDecode {
         Ok(())
     }
     fn deliver(&mut self, absolute: i64) -> Result<()> {
-        self.check_error()?;
-        self.tail.retain(|&key, _| key >= absolute);
-        if self.tail.remove(&absolute).is_some() {
-            return Ok(());
-        }
-        let (loop_number, index) = (absolute / self.frame_count, absolute % self.frame_count);
-        if loop_number != self.loop_number {
-            self.seek_loop(loop_number)?;
-        }
-        while self.next_index <= index {
-            self.take_next()?;
-        }
+        self.sample(absolute)?;
         Ok(())
     }
     fn prepare_ahead(&mut self, absolute: i64) -> Result<()> {

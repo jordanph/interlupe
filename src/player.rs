@@ -233,6 +233,12 @@ pub fn run(args: PlayerArgs) -> Result<()> {
                 backend.prepare_ahead(target)?;
             }
         }
+        if let Some(stats) = backend.finish()? {
+            write_message(
+                &mut output,
+                &json!({"event": "backend_complete", "node": args.node, "stats": stats}),
+            )?;
+        }
         write_message(
             &mut output,
             &json!({"event": "complete", "node": args.node, "total_frames": count}),

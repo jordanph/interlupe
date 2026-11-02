@@ -1,7 +1,7 @@
 FROM rust:1-bookworm AS build
 RUN rustup component add clippy
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    pkg-config libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+    python3 pkg-config libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
@@ -10,7 +10,8 @@ COPY tests/decode.rs ./tests/decode.rs
 RUN cargo clippy --locked --features gstreamer --all-targets -- -D warnings \
     && cargo test --locked --features gstreamer \
     && cargo build --locked --release --features gstreamer \
-    && cp "$(find target/debug/deps -maxdepth 1 -name 'decode-*' -type f -executable)" /tmp/decode-tests
+    && cargo test --locked --features gstreamer --no-run --message-format=json > /tmp/test-artifacts.jsonl \
+    && python3 -c 'import json, shutil; artifacts = [json.loads(line) for line in open("/tmp/test-artifacts.jsonl")]; [shutil.copy(a["executable"], "/tmp/" + ("backend-tests" if "lib" in a["target"]["kind"] else "decode-tests")) for a in artifacts if a.get("executable") and (a["target"]["name"] == "decode" or "lib" in a["target"]["kind"])]'
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -20,6 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY --from=build /app/target/release/video-sync /usr/local/bin/video-sync
 COPY --from=build /tmp/decode-tests /usr/local/libexec/video-sync-decode-tests
+COPY --from=build /tmp/backend-tests /usr/local/libexec/video-sync-backend-tests
 COPY tools ./tools
 COPY dev/netem.sh ./dev/netem.sh
 ENTRYPOINT ["/app/dev/netem.sh"]

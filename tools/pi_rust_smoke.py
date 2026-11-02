@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-Pi Rust hardware-decode smoke test; no HDMI or inter-node timing claims."""
+"""One-Pi Rust decode/KMS smoke test; no physical presentation timing claims."""
 import argparse
 import json
 import math
@@ -14,6 +14,7 @@ def main():
     parser.add_argument("--media", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--duration", type=float, default=15)
+    parser.add_argument("--backend", choices=("gstreamer", "kms"), default="gstreamer")
     args = parser.parse_args()
     if not math.isfinite(args.duration) or not 0 < args.duration <= 3600:
         parser.error("duration must be finite and between 0 and 3600 seconds")
@@ -21,7 +22,8 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     binary = str(args.binary.resolve())
     observations = args.output / "player-a.jsonl"
-    result = {"passed": False, "scope": "single-Pi Rust hardware decode; no HDMI presentation measurement"}
+    result = {"passed": False, "backend": args.backend,
+              "scope": "single-Pi Rust hardware playback; no HDMI presentation timing measurement"}
     try:
         with (args.output / "coordinator.log").open("w") as server_log:
             server = subprocess.Popen([
@@ -40,7 +42,7 @@ def main():
                 with (args.output / "player-a.log").open("w") as player_log:
                     subprocess.run([
                         binary, "player", "--node", "player-a", "--coordinator", address,
-                        "--backend", "gstreamer", "--decoder", "v4l2h264dec",
+                        "--backend", args.backend, "--decoder", "v4l2h264dec",
                         "--media", str(args.media.resolve()), "--startup-timeout", "60",
                         "--output", str(observations.resolve()),
                     ], stdout=player_log, stderr=subprocess.STDOUT,
@@ -62,7 +64,8 @@ def main():
         indices = [r["absolute_frame"] for r in frames]
         if indices != sorted(set(indices)):
             raise RuntimeError("duplicate or out-of-order frame indices")
-        if prepared[0]["measurement"] != "decoded_frame_delivery":
+        measurement = "kms_frame_submission" if args.backend == "kms" else "decoded_frame_delivery"
+        if prepared[0]["measurement"] != measurement:
             raise RuntimeError("unexpected backend measurement")
         expected = math.ceil(args.duration * 30)
         result.update(
@@ -74,6 +77,13 @@ def main():
         )
         if result["coverage"] < .99 or indices[-1] >= expected:
             raise RuntimeError("less than 99% frame coverage or invalid frame index")
+        if args.backend == "kms":
+            summaries = [r["stats"] for r in records if r["event"] == "backend_complete"]
+            if len(summaries) != 1:
+                raise RuntimeError("missing display completion statistics")
+            result["display"] = summaries[0]
+            if summaries[0]["submitted"] != len(frames) or summaries[0]["sink_rendered"] < .99 * len(frames):
+                raise RuntimeError("display sink rendered fewer than 99% of submitted frames")
         result["passed"] = True
     except Exception as error:
         result["error"] = str(error)

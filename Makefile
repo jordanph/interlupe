@@ -1,4 +1,4 @@
-.PHONY: test rust-check rust-lab rust-decode rust-decode-build lab docker pi fixtures hardware-build hardware-deploy hardware-test
+.PHONY: test rust-check rust-lab rust-decode rust-decode-build lab docker pi fixtures hardware-build hardware-deploy hardware-test hardware-display
 .DEFAULT_GOAL := test
 
 rust-decode-build:
@@ -7,6 +7,7 @@ rust-decode-build:
 rust-decode: rust-decode-build
 	mkdir -p artifacts/rust-decode
 	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/media:/app/media:ro" video-sync-rust /usr/local/libexec/video-sync-decode-tests --ignored
+	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/media:/app/media:ro" video-sync-rust /usr/local/libexec/video-sync-backend-tests --ignored
 	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/media:/app/media:ro" -v "$(CURDIR)/artifacts/rust-decode:/artifacts" video-sync-rust
 
 rust-check:
@@ -40,3 +41,6 @@ hardware-deploy:
 
 hardware-test:
 	sh tools/pi-rust.sh smoke "$(HOST)"
+
+hardware-display:
+	sh tools/pi-rust.sh display "$(HOST)"

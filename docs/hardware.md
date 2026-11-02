@@ -2,8 +2,10 @@
 
 Use Raspberry Pi OS Lite **32-bit** on the Zero 2 W. Edit and build on the Mac;
 deploy the binary over SSH and run it natively on the Pi. Docker is only the
-build environment. The Rust backend currently delivers decoded samples to an
-appsink; HDMI playback is still the separate `tools/pi.sh display` diagnostic.
+build environment. The Rust player supports decode-only (`--backend gstreamer`)
+and direct DRM/KMS HDMI output (`--backend kms`). Both use the same validated
+media, decoder and shared-session timeline. The standalone `tools/pi.sh display`
+probe remains useful for checking the hardware independently of Rust.
 
 ## Build, deploy, test
 
@@ -15,6 +17,8 @@ use the Docker fixture command in that guide). Then:
 make hardware-build
 make hardware-deploy HOST=pi@video-a.local
 make hardware-test HOST=pi@video-a.local
+# Thirty seconds of visible Rust HDMI playback:
+make hardware-display HOST=pi@video-a.local
 ```
 
 There is no hard-coded host or username. Use your own SSH destination.
@@ -66,8 +70,51 @@ The test requires successful preparation/completion, ordered unique frames and
 at least 99% frame coverage. It reports delivery error but does not gate the
 33 ms timing target: this is one node with a same-host coordinator, not a
 multi-Pi synchronization test, and decoded-frame delivery is not HDMI timing.
-Actual HDMI support in Rust, common-clock presentation measurements, service
-installation and unattended startup remain separate work.
+Common-clock presentation measurements, service installation and unattended
+startup remain separate work.
+
+## Rust HDMI output
+
+`make hardware-display` runs one Rust coordinator and KMS player for 30 seconds
+(ten three-second loops), collects the evidence, and stops both processes.
+It uses the same smoke runner, with additional checks for display completion
+statistics and at least 99% of submitted frames reported rendered by the sink.
+
+For manual sessions, start a coordinator with the desired node list and duration,
+then run a player against it, for example from `~/video-sync` on the Pi:
+
+```sh
+# Terminal one:
+current/video-sync coordinator --nodes player-a --duration 60 --frames 90
+# Terminal two:
+current/video-sync player --node player-a --backend kms --decoder v4l2h264dec \
+  --media media/player-a.mp4 --startup-timeout 60 --output artifacts/manual-hdmi.jsonl
+```
+
+The decoder prerolls and the output opens the DRM device before READY. No
+video buffers are sent to the output until the shared timeline selects a frame.
+Selected samples retain hardware memory/video metadata and are passed through
+an [appsrc](https://gstreamer.freedesktop.org/documentation/app/appsrc.html) to
+[kmssink](https://gstreamer.freedesktop.org/documentation/kms/index.html).
+Frame timestamps are rewritten to increase across loops. Pixel data is not
+explicitly copied by the application.
+
+The sink uses `sync=false` because the player already schedules submissions.
+Appsrc retains at most one pending frame and replaces old queued frames when
+the display cannot keep up. The existing decoder queue and two-frame loop tail
+remain bounded. The sink still performs its own KMS/vblank work; this is an
+initial HDMI path, not ahead-of-time presentation scheduling or genlock.
+
+Observations use `kms_frame_submission`, not `decoded_frame_delivery`.
+The `backend_complete` record includes submitted frames and the sink's
+rendered/dropped counts, after bounded EOS draining. These counts are software
+feedback, not DRM page-flip timestamps or physical screen measurements. Do not
+interpret reported submission errors as proof of the inter-display 33 ms target.
+
+A connected HDMI display and DRM/video device permissions are required. There
+is no desktop/compositor integration, automatic software decoder fallback, or
+automatic fallback from KMS to a windowed sink. Errors fail the session and
+release both output and decoder resources.
 
 ## Verified on video-a — 2 November 2026
 
@@ -76,11 +123,32 @@ The ARMv7 release was cross-built on the Mac with Rust 1.99.1 and GStreamer
 Raspbian 13 (Trixie), kernel `6.18.50+rpt-rpi-v7`, and GStreamer 1.26.2.
 Checksum verification, dynamic library resolution and executable startup passed.
 
-The 15-second Rust hardware-decode smoke test passed with **450/450 frames**,
+The initial 15-second Rust hardware-decode smoke test passed with **450/450 frames**,
 **five loops**, **zero dropped frames**, and **6.49 ms** maximum same-host
 decoded-frame delivery error. No throttling was reported, and both Rust
 processes exited or were cleaned up after the test. Local evidence is retained
 in `artifacts/pi-runs/20261102T110521Z-33874/` (ignored by Git).
 
-This validates the deployed Rust hardware decoder on one Pi. It does not
-validate Rust HDMI output or synchronization between physical displays.
+The Rust KMS implementation then passed the 30-second hardware display test:
+**900/900 timeline frames submitted**, **ten loops**, and **899 frames reported
+rendered** by kmssink, with zero sink-reported drops. Maximum same-host submission
+error was **1.28 ms**. Evidence is in
+`artifacts/pi-runs/20261102T111728Z-36685/`. One submission was not counted as
+rendered; a synchronous sink state-change adjustment did not remove that
+difference in the 30-second run. A six-second appsrc diagnostic subsequently
+reported **180/180 submitted and rendered**, with no queue-drop messages, in
+`artifacts/pi-runs/kms-startup-debug/`. The single-frame difference in the longer
+runs remains unexplained; no timing or coverage gates were relaxed.
+
+Feature-enabled Clippy/unit tests, all three decoder integration tests, the
+new display regression (pixel identity and timestamps across loops/skips, no
+output during preparation), the two-player Docker decode lab, the host Rust and
+Python tests, and `git diff --check` passed. The Docker lab delivered 450/450
+corresponding frames with 1.82 ms maximum decoded-frame skew. Both Pi processes
+were stopped after testing, with no throttling reported.
+
+The user was away from the display during the Rust tests, so visible image,
+fullscreen layout, smoothness and loop transitions remain unconfirmed. The
+earlier standalone Python display probe was visually confirmed. These Rust
+checks validate the KMS output path and sink software counts, not actual
+inter-display timing or the 33 ms physical synchronization target.

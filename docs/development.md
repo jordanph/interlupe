@@ -148,8 +148,10 @@ full clock-step recovery remains future work. There is no automatic session
 restart: a changed coordinator session makes a player fail explicitly. Late
 arrival within the same session skips to the current timeline position.
 
-The lab does not implement bounded HDMI presentation queues, DRM page-flip
-feedback, independent display refresh alignment, or seamless hardware loops.
+The local/container lab does not exercise HDMI. The Rust KMS backend now has a
+bounded submission queue; see [hardware development](hardware.md#rust-hdmi-output).
+DRM page-flip feedback, independent display refresh alignment, and seamless
+hardware presentation timing remain unverified.
 A successful software report is not evidence that physical displays meet 33 ms.
 [GStreamer clocks and base times](https://gstreamer.freedesktop.org/documentation/application-development/advanced/clocks.html)
 and [network clocks](https://gstreamer.freedesktop.org/documentation/net/gstnetclientclock.html)
@@ -215,8 +217,8 @@ No Chrony configuration is installed automatically.
    asymmetry, and coordinator outages. Retain loop seek-stall measurements.
 2. Benchmark each Zero 2 W's decoder and KMS sink on the actual 32-bit image.
    Record CPU/RAM, decoder throughput, loop pauses, and stable video mode.
-3. Connect the shared-session protocol to a clock-aware GStreamer output path
-   and Chrony-derived clock quality. Deploy a long-lived service only once the
+3. Extend the initial Rust KMS submission path with clock-aware presentation
+   scheduling and Chrony-derived clock quality. Deploy a long-lived service only once the
    Pi pipeline is known to work; retain media identity and readiness checks.
 4. Add DRM presentation feedback/common-domain timestamps and physical timing
    measurement. Tune/preload loops against the Pi's 512 MB memory budget.

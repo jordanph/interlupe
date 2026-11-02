@@ -53,7 +53,7 @@ Source layout:
 - `src/timeline.rs`: absolute frame calculations and loop positions.
 - `src/clock.rs`: monotonic clock, injected oscillator, bounded clock estimator.
 - `src/player.rs`: startup, polling/holdover, simulated dispatch, JSONL metrics.
-- `src/backend/`: simulation and optional bounded GStreamer decoding.
+- `src/backend/`: simulation, bounded GStreamer decoding, and DRM/KMS output.
 - `src/media.rs`: strict ffprobe validation of local H.264 media.
 
 The player skips obsolete indices when behind and holds when ahead. A polling
@@ -73,9 +73,13 @@ build/deployment uses `tools/pi-rust.sh` and the `make hardware-*` targets.
 
 ## GStreamer decoding
 
-The optional `gstreamer` feature links native GStreamer libraries. It decodes to
-an appsink and records `decoded_frame_delivery` observations. It does not display
-video. The coordinator and simulation backend still build without native libraries.
+The optional `gstreamer` feature links native GStreamer libraries. The
+`--backend gstreamer` mode decodes to an appsink and records
+`decoded_frame_delivery` observations. `--backend kms` submits selected decoded
+frames to HDMI through appsrc/kmssink and records `kms_frame_submission`.
+See [hardware development](hardware.md#rust-hdmi-output) for output scheduling,
+queue bounds and measurement limitations. The coordinator and simulation backend
+still build without native libraries.
 
 On Linux, install `pkg-config`, `libgstreamer1.0-dev`,
 `libgstreamer-plugins-base1.0-dev`, FFmpeg (for ffprobe), and the GStreamer base,
