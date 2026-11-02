@@ -2,6 +2,8 @@ Rust application: see [docs/rust.md](docs/rust.md). Run `make test` and `./test-
 
 Physical Pi development: see [docs/hardware.md](docs/hardware.md). Run `make hardware-build`, `make hardware-deploy HOST=user@video-a.local`, then `make hardware-test HOST=user@video-a.local` to verify the Rust hardware decoder on a real Pi. Use `make hardware-display HOST=user@video-a.local` for Rust DRM/KMS HDMI playback.
 
+Minimal OS requirements and boot/resource goals: see [docs/minimal-os.md](docs/minimal-os.md).
+
 Development tools and Pi diagnostics: see [docs/development.md](docs/development.md). The coordinator and player are Rust; Python is retained only for development utilities and standalone hardware probes. `make pi` runs a single-device diagnostic in official Pi OS Lite 32-bit userspace.
 
 Project: Frame-Synchronised Raspberry Pi Video Playback System

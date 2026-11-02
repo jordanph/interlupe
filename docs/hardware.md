@@ -1,5 +1,8 @@
 # Rust hardware development
 
+For the proposed production image and boot/resource requirements, see
+[minimum OS requirements](minimal-os.md).
+
 Use Raspberry Pi OS Lite **32-bit** on the Zero 2 W. Edit and build on the Mac;
 deploy the binary over SSH and run it natively on the Pi. Docker is only the
 build environment. The Rust player supports decode-only (`--backend gstreamer`)
