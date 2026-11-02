@@ -1,4 +1,4 @@
-.PHONY: test rust-check rust-lab rust-decode rust-decode-build lab docker pi fixtures
+.PHONY: test rust-check rust-lab rust-decode rust-decode-build lab docker pi fixtures hardware-build hardware-deploy hardware-test
 .DEFAULT_GOAL := test
 
 rust-decode-build:
@@ -31,3 +31,12 @@ pi:
 
 fixtures:
 	python3 tools/media.py generate media
+
+hardware-build:
+	sh tools/pi-rust.sh build
+
+hardware-deploy:
+	sh tools/pi-rust.sh deploy "$(HOST)"
+
+hardware-test:
+	sh tools/pi-rust.sh smoke "$(HOST)"

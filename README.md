@@ -1,5 +1,7 @@
 Rust application: see [docs/rust.md](docs/rust.md). Run `make test` and `./test-sync.sh local`. After generating media fixtures, `make rust-decode` builds and tests the optional GStreamer decoder in Docker.
 
+Physical Pi development: see [docs/hardware.md](docs/hardware.md). Run `make hardware-build`, `make hardware-deploy HOST=user@video-a.local`, then `make hardware-test HOST=user@video-a.local` to verify the Rust hardware decoder on a real Pi. Rust HDMI output remains a separate milestone.
+
 Development tools and Pi diagnostics: see [docs/development.md](docs/development.md). The coordinator and player are Rust; Python is retained only for development utilities and standalone hardware probes. `make pi` runs a single-device diagnostic in official Pi OS Lite 32-bit userspace.
 
 Project: Frame-Synchronised Raspberry Pi Video Playback System

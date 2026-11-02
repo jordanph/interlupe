@@ -3,8 +3,8 @@
 The production application starts here as a Cargo package with a library and
 one `video-sync` binary. Install stable Rust with Cargo, rustfmt, and Clippy.
 The current application targets macOS and Linux; Pi builds target 32-bit Linux
-(`armv7-unknown-linux-gnueabihf`) and need a matching linker/sysroot. Cross-compilation
-and physical Pi execution have not yet been validated.
+(`armv7-unknown-linux-gnueabihf`). See [hardware development](hardware.md) for
+the cached Docker cross-build, versioned SSH deployment and hardware-decode smoke test.
 
 ```sh
 cargo run -- --help
@@ -68,8 +68,8 @@ measure application delivery, not display presentation
 Do not compare these oracle timestamps across physical hosts. Next steps include
 Chrony clock quality, Pi hardware decode/KMS verification, and measured
 presentation feedback. `test-sync.sh` runs Rust locally and in Docker.
-`tools/pi.sh` deploys only the standalone diagnostic tools; Rust hardware
-deployment remains future work.
+`tools/pi.sh` deploys only the standalone diagnostic tools. Rust hardware
+build/deployment uses `tools/pi-rust.sh` and the `make hardware-*` targets.
 
 ## GStreamer decoding
 

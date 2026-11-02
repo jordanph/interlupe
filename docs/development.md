@@ -7,6 +7,8 @@ for application architecture and backend details.
 
 The target hardware is **Raspberry Pi Zero 2 W**, initially running Raspberry Pi
 OS Lite **32-bit**. Buildroot is a later milestone.
+For Rust cross-compilation, deployment and single-Pi testing, see
+[hardware development](hardware.md).
 
 ## First run on the Mac
 
@@ -118,8 +120,8 @@ This builds/runs `pi-probe` from `dev/compose.raspios.yaml` as `linux/arm/v7`.
 It is a single-device software-decode diagnostic, not a synchronized application
 session. The download/extraction needs several GB of Docker disk space.
 Docker supplies its Linux VM kernel; the Pi firmware, decoder, HDMI, Wi-Fi,
-and boot process are not emulated. Physical hardware deployment of the Rust
-application remains separate work.
+and boot process are not emulated. Deploy the Rust application using the
+separate [hardware workflow](hardware.md).
 
 ## Measurement boundaries
 
