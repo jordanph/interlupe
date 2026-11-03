@@ -1,4 +1,4 @@
-.PHONY: test rust-check rust-lab rust-decode rust-decode-build lab docker pi fixtures hardware-build hardware-deploy hardware-test hardware-display
+.PHONY: test rust-check rust-lab rust-decode rust-decode-build lab docker pi fixtures hardware-build hardware-deploy hardware-test hardware-display hardware-pair
 .DEFAULT_GOAL := test
 
 rust-decode-build:
@@ -45,3 +45,7 @@ hardware-test:
 
 hardware-display:
 	sh tools/pi-rust.sh display "$(HOST)"
+
+# Two physical Pis; existing releases/media, hardware decode only.
+hardware-pair:
+	python3 tools/pi_pair.py --host-a "$(HOST_A)" --host-b "$(HOST_B)" --duration "$(or $(DURATION),300)"

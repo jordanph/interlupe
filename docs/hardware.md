@@ -151,6 +151,78 @@ multi-Pi synchronization test, and decoded-frame delivery is not HDMI timing.
 Common-clock presentation measurements, service installation and unattended
 startup remain separate work.
 
+## Two-Pi hardware-decode timing
+
+Run against two already deployed Pis, with no other `video-sync` processes
+running. The default pairing is Zero 2 W H.264 on A and Pi 5 HEVC on B:
+
+```sh
+make hardware-pair HOST_A=pi@video-a.local HOST_B=pi@video-b.local
+# Equivalent, with explicit configuration and optional overrides:
+python3 tools/pi_pair.py --host-a pi@video-a.local \
+  --host-b pi@video-b.local --duration 300 \
+  --decoder-a v4l2h264dec --media-a media/player-a.mp4 \
+  --decoder-b v4l2slh265dec --media-b media/player-b-hevc.mp4
+```
+
+This runs two five-minute sessions, alternating the coordinator between Pis.
+Use `--coordinators a` or `b` to select one session, or `DURATION=15` with Make
+for a short check. Decoding uses the explicit hardware factories, with no
+software fallback and no HDMI output. It uses existing releases and validated
+media, changes no clocks or services, refuses to replace prior evidence, and
+stops its own children after completion or controller disconnect. The network must
+permit connections from each player to the selected
+coordinator's dynamically assigned TCP port. Only Mac-to-Pi SSH credentials
+are needed; the Pis do not SSH into each other.
+
+Each player already logs a Linux `CLOCK_MONOTONIC` timestamp immediately after
+frame delivery. A Python sidecar samples the local relationship between
+`CLOCK_REALTIME` and `CLOCK_MONOTONIC`, bracketing the real-time read with two
+monotonic reads. Separate `chronyc -c tracking` queries record clock quality
+approximately every second. The analyzer maps delivery timestamps into common
+system time using surrounding samples. It does **not** reuse the coordinator
+clock estimate that drives playback, compare different boot epochs directly,
+or use the same-host report's `error_ms`/`clock_error_ms` as cross-Pi accuracy.
+This measures scheduled decoded-frame delivery, not raw decoder throughput.
+
+For each corresponding absolute frame, the report gives absolute delivery
+skew and an uncertainty allowance from both clocks. Each node's allowance
+includes Chrony's documented conditional bound:
+
+```text
+abs(system offset) + root dispersion + root delay / 2
+```
+
+It additionally allows 1000 ppm of error growth between quality queries, 1 ms
+for unsampled system/monotonic mapping variation, observed mapping variation,
+and calibration read latency. This depends on Chrony's references/error
+estimates being valid and ordinary clock slewing staying within 1000 ppm; it
+is not an independently calibrated physical-clock guarantee. Query failures,
+unsynchronized/leap status, negative quality estimates, extreme frequency
+estimates, sample gaps above five seconds, unbracketed frames, and observed
+mapping changes above 2 ms prevent a pass. Do not step clocks during a run.
+Chrony's small `System time` value alone is not its clock-accuracy bound.
+See the [Chrony tracking reference](https://chrony-project.org/doc/latest/chronyc.html).
+
+The report includes median/p95/p99/maximum skew, loop-boundary skew,
+corresponding-frame coverage, missing/dropped frames, worst-frame evidence,
+and counts above 33 ms. `passed_with_clock_bounds` requires at least 99%
+corresponding coverage and every compared frame's skew **plus both clock
+allowances** to stay within 33 ms. A lower bound above 33 ms or insufficient
+coverage fails; a bound that straddles 33 ms is inconclusive. Inspect missing
+frames even when coverage meets the gate. Separate clocks or public NTP
+sources may leave a large uncertainty budget; a deliberately configured LAN
+reference or independent hardware timing can improve the measurement.
+
+Evidence is retained locally under `artifacts/pi-runs/pair-<run>/`, including
+preflight release hashes, configuration, raw observations/clock telemetry,
+player logs and per-session/aggregate reports. The same observations,
+clock telemetry, and process logs remain on each Pi under
+`~/video-sync/artifacts/pair-<run>/`. Local observations contain the remote
+player log in their final `probe_complete` record. The monitor changes neither
+the release selection nor the playback binary. HDMI submission, scanout and
+physical screen skew remain separate measurements.
+
 ## Rust HDMI output
 
 `make hardware-display` runs one Rust coordinator and KMS player for 30 seconds
@@ -477,3 +549,43 @@ submission timing, **not physical inter-display skew** or page-flip feedback;
 the project's physical 33 ms synchronization requirement still needs a
 multi-display measurement. The short synthetic fixture does not establish
 arbitrary-content, bitrate, thermal-soak or multi-day reliability limits.
+
+## Two-Pi hardware-decode synchronization — 3 November 2026
+
+Ran two five-minute physical-Pi sessions, alternating the coordinator between
+`video-a` (Zero 2 W, H.264 `v4l2h264dec`) and `video-b` (Pi 5, HEVC
+`v4l2slh265dec`). Both media files were 1280×720, 30 fps, 90-frame fixtures.
+Each player delivered **9,000/9,000 corresponding frames and 100 complete
+loops per session**, with no missing, duplicate, out-of-order or dropped
+frames. Decoder selection was explicit, with no software fallback. This was
+scheduled decoded-frame delivery with **no HDMI output**.
+
+| Coordinator | Median skew | p99 skew | Maximum skew | Maximum skew plus both clock allowances | Maximum loop-boundary skew |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| video-a | 4.402 ms | 5.463 ms | 5.870 ms | 31.854 ms | 5.573 ms |
+| video-b | 0.729 ms | 1.951 ms | 2.637 ms | 29.788 ms | 2.627 ms |
+
+Both sessions passed the 33 ms gate **under the recorded Chrony clock bounds
+and sidecar assumptions described above**. All 9,000 compared frame bounds in
+each session stayed within the gate. The uncertainty allowances are substantial:
+these results do not establish sub-millisecond timing accuracy or physical
+inter-display synchronization. Clock-quality samples remained synchronized,
+with no query errors or invalid sampling gaps. The playback clock's maximum
+recorded update age was 0.503 seconds with A coordinating and 1.517 seconds
+with B coordinating; neither run lost frame coverage.
+
+The existing releases were used without redeployment: ARMv7
+`2f51073dd77b095b39db95999cac6c6251f844bd8cfe71ff6d867d27c05df8cb` and ARM64
+`fbeb09a15c117f39023c610915797b2a4bf1e0e6c57e16fc424e5176f52b7c9d`.
+The monitor, orchestration and analyzer use Python's standard library and
+Chrony; no clock settings, system packages, services or playback binaries were
+changed. All test processes stopped and both final throttling readings were
+`0x0`. Fifteen Python utility/report tests and `git diff --check` passed.
+
+Local raw evidence, release hashes, probe/analyzer snapshots, media/health
+checks and reports are in `artifacts/pi-runs/pair-decode-20261103/`.
+Remote evidence is retained under
+`~/video-sync/artifacts/pair-20261103T101916Z-b8cd6968/` on each Pi. A preliminary
+six-second calibration check also passed, with 180/180 frames per player and
+31.752 ms maximum skew plus clock allowances, under
+`artifacts/pi-runs/pair-calibration-check-20261103/`.
