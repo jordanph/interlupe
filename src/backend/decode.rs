@@ -14,6 +14,7 @@ pub struct GstDecode {
     pipeline: gst::Pipeline,
     sink: AppSink,
     path: PathBuf,
+    decoder: Decoder,
     frame_count: i64,
     fps: u32,
     loop_number: i64,
@@ -31,7 +32,7 @@ impl GstDecode {
             decoder.factory()
         );
         let pipeline = gst::parse::launch(&format!(
-            "filesrc name=input ! qtdemux name=demux demux.video_0 ! h264parse ! {} ! appsink name=frames sync=false max-buffers=4 drop=false enable-last-sample=false", decoder.factory()
+            "filesrc name=input ! qtdemux name=demux demux.video_0 ! {} ! {} ! appsink name=frames sync=false max-buffers=4 drop=false enable-last-sample=false", decoder.parser(), decoder.factory()
         ))?.downcast::<gst::Pipeline>().map_err(|_| anyhow::anyhow!("expected GStreamer pipeline"))?;
         let input = pipeline.by_name("input").context("missing filesrc")?;
         input.set_property(
@@ -47,6 +48,7 @@ impl GstDecode {
             pipeline,
             sink,
             path: path.to_path_buf(),
+            decoder,
             frame_count: 0,
             fps: 0,
             loop_number: 0,
@@ -148,6 +150,13 @@ impl PlaybackBackend for GstDecode {
     }
     fn prepare(&mut self, session: &Session, deadline: f64) -> Result<()> {
         let metadata = media::inspect(&self.path, deadline)?;
+        ensure!(
+            metadata.codec == self.decoder.codec(),
+            "media codec {} does not match requested decoder {} ({}); no fallback selected",
+            metadata.codec,
+            self.decoder.factory(),
+            self.decoder.codec()
+        );
         metadata.matches(session)?;
         self.frame_count = i64::from(metadata.frames);
         self.fps = metadata.fps;

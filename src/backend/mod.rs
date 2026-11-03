@@ -24,6 +24,10 @@ pub enum Decoder {
     Software,
     #[value(name = "v4l2h264dec")]
     V4l2,
+    #[value(name = "avdec_h265")]
+    SoftwareHevc,
+    #[value(name = "v4l2slh265dec")]
+    V4l2Hevc,
 }
 
 impl Decoder {
@@ -31,6 +35,21 @@ impl Decoder {
         match self {
             Self::Software => "avdec_h264",
             Self::V4l2 => "v4l2h264dec",
+            Self::SoftwareHevc => "avdec_h265",
+            Self::V4l2Hevc => "v4l2slh265dec",
+        }
+    }
+    pub fn codec(self) -> &'static str {
+        match self {
+            Self::Software | Self::V4l2 => "h264",
+            Self::SoftwareHevc | Self::V4l2Hevc => "hevc",
+        }
+    }
+
+    pub fn parser(self) -> &'static str {
+        match self {
+            Self::Software | Self::V4l2 => "h264parse",
+            Self::SoftwareHevc | Self::V4l2Hevc => "h265parse",
         }
     }
 }

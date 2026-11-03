@@ -6,6 +6,7 @@ rust-decode-build:
 
 rust-decode: rust-decode-build
 	mkdir -p artifacts/rust-decode
+	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/media:/app/media" video-sync-rust python3 tools/media.py generate media --codec hevc --skip-existing
 	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/media:/app/media:ro" video-sync-rust /usr/local/libexec/video-sync-decode-tests --ignored
 	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/media:/app/media:ro" video-sync-rust /usr/local/libexec/video-sync-backend-tests --ignored
 	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/media:/app/media:ro" -v "$(CURDIR)/artifacts/rust-decode:/artifacts" video-sync-rust

@@ -183,12 +183,19 @@ mod tests {
     #[test]
     #[ignore = "requires generated media, ffprobe and GStreamer software decoder"]
     fn display_preserves_selected_frames_across_loops_and_skips() {
-        let mut display = GstDisplay::with_sink(
-            Path::new("media/player-a.mp4"),
-            Decoder::Software,
-            "fakesink signal-handoffs=true",
-        )
-        .unwrap();
+        check_display("media/player-a.mp4", Decoder::Software);
+    }
+
+    #[test]
+    #[ignore = "requires generated HEVC media, ffprobe and GStreamer software decoder"]
+    fn hevc_display_preserves_selected_frames_across_loops_and_skips() {
+        check_display("media/player-a-hevc.mp4", Decoder::SoftwareHevc);
+    }
+
+    fn check_display(path: &str, decoder: Decoder) {
+        let mut display =
+            GstDisplay::with_sink(Path::new(path), decoder, "fakesink signal-handoffs=true")
+                .unwrap();
         let observed = Arc::new(Mutex::new(Vec::new()));
         let received = Arc::clone(&observed);
         display.output.connect("handoff", false, move |values| {
@@ -208,8 +215,7 @@ mod tests {
             start: None,
         };
         // Reference pixels from one sequential decode with no seeks/prefetch.
-        let mut reference =
-            GstDecode::new(Path::new("media/player-a.mp4"), Decoder::Software).unwrap();
+        let mut reference = GstDecode::new(Path::new(path), decoder).unwrap();
         reference.prepare(&session, monotonic() + 30.0).unwrap();
         let hashes: Vec<_> = (0..90)
             .map(|index| pixels(reference.sample(index).unwrap().buffer().unwrap()))

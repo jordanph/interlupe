@@ -1,3 +1,5 @@
+Implemented hardware paths: **Zero 2 W / Pi 4: H.264, Lite 32-bit**; **Pi 5: HEVC/H.265, updated Lite 64-bit**. Zero 2 W has physical decode/KMS evidence; Pi 4 and Pi 5 still need hardware validation. See [Pi 5 setup](docs/hardware.md#pi-5-setup). The original project brief below describes the Zero 2 W baseline.
+
 Rust application: see [docs/rust.md](docs/rust.md). Run `make test` and `./test-sync.sh local`. After generating media fixtures, `make rust-decode` builds and tests the optional GStreamer decoder in Docker.
 
 Physical Pi development: see [docs/hardware.md](docs/hardware.md). Run `make hardware-build`, `make hardware-deploy HOST=user@video-a.local`, then `make hardware-test HOST=user@video-a.local` to verify the Rust hardware decoder on a real Pi. Use `make hardware-display HOST=user@video-a.local` for Rust DRM/KMS HDMI playback.

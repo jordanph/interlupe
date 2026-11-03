@@ -15,8 +15,8 @@ def inspect(path):
         raise ValueError("expected a video stream containing frames")
     stream, frames = data["streams"][0], data["frames"]
     fps = Fraction(stream["avg_frame_rate"])
-    if stream["codec_name"] != "h264" or fps != 30 or Fraction(stream["r_frame_rate"]) != fps:
-        raise ValueError("initial fixtures require H.264 at constant 30 fps")
+    if stream["codec_name"] not in ("h264", "hevc") or fps != 30 or Fraction(stream["r_frame_rate"]) != fps:
+        raise ValueError("fixtures require H.264 or HEVC at constant 30 fps")
     for index, frame in enumerate(frames):
         if frame["pict_type"] == "B":
             raise ValueError("initial fixtures must disable B frames")

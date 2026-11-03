@@ -2,8 +2,9 @@
 
 The production application starts here as a Cargo package with a library and
 one `video-sync` binary. Install stable Rust with Cargo, rustfmt, and Clippy.
-The current application targets macOS and Linux; Pi builds target 32-bit Linux
-(`armv7-unknown-linux-gnueabihf`). See [hardware development](hardware.md) for
+The current application targets macOS and Linux; Pi builds target ARMv7 32-bit Linux
+(`armv7-unknown-linux-gnueabihf`) or AArch64 64-bit Linux
+(`aarch64-unknown-linux-gnu`, Pi 5). See [hardware development](hardware.md) for
 the cached Docker cross-build, versioned SSH deployment and hardware-decode smoke test.
 
 ```sh
@@ -54,7 +55,7 @@ Source layout:
 - `src/clock.rs`: monotonic clock, injected oscillator, bounded clock estimator.
 - `src/player.rs`: startup, polling/holdover, simulated dispatch, JSONL metrics.
 - `src/backend/`: simulation, bounded GStreamer decoding, and DRM/KMS output.
-- `src/media.rs`: strict ffprobe validation of local H.264 media.
+- `src/media.rs`: strict ffprobe validation of local H.264 or HEVC media.
 
 The player skips obsolete indices when behind and holds when ahead. A polling
 thread updates clock estimates without blocking the frame loop. Temporary socket
@@ -104,7 +105,8 @@ make rust-decode
 ```
 
 The Docker build runs feature-enabled Clippy and unit tests, then builds a release
-binary. `make rust-decode` also runs three decoder integration tests against the
+binary. `make rust-decode` generates/validates separate HEVC fixtures without replacing
+existing assets, then runs H.264/HEVC decoder integration tests against the
 mounted fixtures before launching a coordinator and two independent Rust player
 processes in one Linux container, using the existing Python report gates. Each
 run replaces its output in `artifacts/rust-decode/`. This is native Linux software
@@ -115,7 +117,25 @@ For manual runs, add `--backend gstreamer --media /path/to/video.mp4` to a playe
 requests hardware decoding and fails if the element is absent. There is no silent
 fallback. A build without the feature rejects the GStreamer backend immediately.
 
-Before READY, ffprobe checks H.264, constant 30 fps, every frame timestamp, a first
+For HEVC, explicitly select `--decoder avdec_h265` for software tests or
+`--decoder v4l2slh265dec` for Pi 5 hardware decoding. The selected decoder
+chooses `h264parse` or `h265parse`, and a codec mismatch fails before READY.
+Hardware factory absence always fails without a fallback. See the
+[Pi 5 setup](hardware.md#pi-5-setup) for kernel/package prerequisites.
+
+Generate HEVC fixtures with `python3 tools/media.py generate media --codec hevc`.
+They use separate `player-a-hevc.mp4`/`player-b-hevc.mp4` names, 8-bit 4:2:0,
+no B frames and the same 90-frame timeline as the H.264 fixtures.
+The validator accepts mixed H.264/HEVC sets with matching dimensions and timing:
+
+```sh
+python3 tools/media.py validate media/player-a.mp4 media/player-b-hevc.mp4
+# Same-host software decode lab, not a physical Pi synchronization test:
+python3 tools/run_lab.py --backend gstreamer --player-b-decoder avdec_h265 \
+  --output artifacts/mixed-codec
+```
+
+Before READY, ffprobe checks H.264 or HEVC, constant 30 fps, every frame timestamp, a first
 keyframe, no B frames, and the session's frame count/rate. Probe execution shares
 the startup deadline and captures at most 64 MiB of metadata. The decoder then
 opens the MP4 and retains its first decoded frame with validated PTS. Each later

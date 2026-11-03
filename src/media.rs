@@ -14,6 +14,7 @@ use crate::{clock::monotonic, protocol::Session};
 
 #[derive(Debug, PartialEq)]
 pub struct Media {
+    pub codec: String,
     pub fps: u32,
     pub frames: u32,
     pub width: u32,
@@ -61,10 +62,10 @@ pub fn parse_probe(bytes: &[u8]) -> Result<Media> {
     );
     let stream = &probe.streams[0];
     ensure!(
-        stream.codec_name == "h264"
+        matches!(stream.codec_name.as_str(), "h264" | "hevc")
             && is_thirty_fps(&stream.avg_frame_rate)
             && is_thirty_fps(&stream.r_frame_rate),
-        "initial media requires H.264 at constant 30 fps"
+        "media requires H.264 or HEVC at constant 30 fps"
     );
     ensure!(
         stream.width > 0 && stream.height > 0,
@@ -93,6 +94,7 @@ pub fn parse_probe(bytes: &[u8]) -> Result<Media> {
         }
     }
     Ok(Media {
+        codec: stream.codec_name.clone(),
         fps: 30,
         frames: u32::try_from(probe.frames.len())?,
         width: stream.width,
@@ -193,6 +195,16 @@ mod tests {
         assert!(m.matches(&session).is_err());
     }
     #[test]
+    fn hevc_matches_the_same_session_contract() {
+        let mut data = fixture();
+        data["streams"][0]["codec_name"] = json!("hevc");
+        let hevc = parse(data).unwrap();
+        let h264 = parse(fixture()).unwrap();
+        assert_eq!(hevc.codec, "hevc");
+        assert_eq!(hevc.frames, h264.frames);
+        assert_eq!(hevc.keyframes, h264.keyframes);
+    }
+    #[test]
     fn rejects_variable_timing_origin_and_b_frames() {
         for (field, value) in [("best_effort_timestamp_time", "1.35"), ("pict_type", "B")] {
             let mut data = fixture();
@@ -206,7 +218,7 @@ mod tests {
     #[test]
     fn rejects_codec_rate_and_missing_keyframe() {
         for (field, value) in [
-            ("codec_name", "hevc"),
+            ("codec_name", "vp9"),
             ("avg_frame_rate", "30000/1001"),
             ("r_frame_rate", "0/0"),
         ] {

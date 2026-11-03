@@ -21,7 +21,9 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts" / "local")
     parser.add_argument("--backend", choices=("simulate", "gstreamer"), default="simulate")
     parser.add_argument("--rust-binary", type=Path, help="use an existing Rust binary instead of building")
-    parser.add_argument("--decoder", choices=("avdec_h264", "v4l2h264dec"), default="avdec_h264")
+    parser.add_argument("--decoder", choices=("avdec_h264", "v4l2h264dec", "avdec_h265", "v4l2slh265dec"), default="avdec_h264")
+    parser.add_argument("--player-b-decoder", choices=("avdec_h264", "v4l2h264dec", "avdec_h265", "v4l2slh265dec"),
+                        help="override the second player decoder for a mixed-codec lab")
     parser.add_argument("--outage-at", type=float, help="seconds after startup to pause coordinator (Unix)")
     parser.add_argument("--outage-for", type=float, default=2)
     args = parser.parse_args()
@@ -59,11 +61,13 @@ def main():
         players = []
         for name, offset, drift in [("player-a", 350, 80), ("player-b", -800, -120)]:
             (args.output / f"{name}.jsonl").unlink(missing_ok=True)
+            decoder = (args.player_b_decoder if name == "player-b" else None) or args.decoder
+            suffix = "-hevc" if decoder in ("avdec_h265", "v4l2slh265dec") else ""
             options = ["--node", name,
                 "--coordinator", address, "--offset-ms", str(offset), "--drift-ppm", str(drift),
                 "--output", str(args.output.resolve() / f"{name}.jsonl"),
-                "--backend", args.backend, "--decoder", args.decoder,
-                "--media", str(ROOT / "media" / f"{name}.mp4")]
+                "--backend", args.backend, "--decoder", decoder,
+                "--media", str(ROOT / "media" / f"{name}{suffix}.mp4")]
             players.append(spawn(name, "player", options))
         started = time.monotonic()
         paused_until = None

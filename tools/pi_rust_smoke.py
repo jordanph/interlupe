@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--duration", type=float, default=15)
     parser.add_argument("--backend", choices=("gstreamer", "kms"), default="gstreamer")
+    parser.add_argument("--decoder", choices=("v4l2h264dec", "v4l2slh265dec"), default="v4l2h264dec")
     args = parser.parse_args()
     if not math.isfinite(args.duration) or not 0 < args.duration <= 3600:
         parser.error("duration must be finite and between 0 and 3600 seconds")
@@ -22,7 +23,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     binary = str(args.binary.resolve())
     observations = args.output / "player-a.jsonl"
-    result = {"passed": False, "backend": args.backend,
+    result = {"passed": False, "backend": args.backend, "decoder": args.decoder,
               "scope": "single-Pi Rust hardware playback; no HDMI presentation timing measurement"}
     try:
         with (args.output / "coordinator.log").open("w") as server_log:
@@ -42,7 +43,7 @@ def main():
                 with (args.output / "player-a.log").open("w") as player_log:
                     subprocess.run([
                         binary, "player", "--node", "player-a", "--coordinator", address,
-                        "--backend", args.backend, "--decoder", "v4l2h264dec",
+                        "--backend", args.backend, "--decoder", args.decoder,
                         "--media", str(args.media.resolve()), "--startup-timeout", "60",
                         "--output", str(observations.resolve()),
                     ], stdout=player_log, stderr=subprocess.STDOUT,

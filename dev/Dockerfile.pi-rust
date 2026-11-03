@@ -1,23 +1,30 @@
 # Build on the Docker host architecture; only the output targets the Pi.
 FROM rust:1-bookworm AS build
-RUN dpkg --add-architecture armhf \
+ARG PI_ARCH=armhf
+RUN case "$PI_ARCH" in \
+      armhf) echo 'RUST_TARGET=armv7-unknown-linux-gnueabihf; GNU_TARGET=arm-linux-gnueabihf' > /opt/pi-target ;; \
+      arm64) echo 'RUST_TARGET=aarch64-unknown-linux-gnu; GNU_TARGET=aarch64-linux-gnu' > /opt/pi-target ;; \
+      *) exit 2 ;; \
+    esac
+RUN . /opt/pi-target && dpkg --add-architecture "$PI_ARCH" \
     && apt-get update && apt-get install -y --no-install-recommends \
-       gcc-arm-linux-gnueabihf pkg-config \
-       libgstreamer1.0-dev:armhf libgstreamer-plugins-base1.0-dev:armhf \
+       gcc-$GNU_TARGET pkg-config \
+       libgstreamer1.0-dev:$PI_ARCH libgstreamer-plugins-base1.0-dev:$PI_ARCH \
     && rm -rf /var/lib/apt/lists/* \
-    && rustup target add armv7-unknown-linux-gnueabihf
-ENV CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc \
-    PKG_CONFIG_ALLOW_CROSS=1 \
-    PKG_CONFIG_LIBDIR=/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig
+    && rustup target add "$RUST_TARGET"
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/target \
-    cargo build --locked --release --features gstreamer --target armv7-unknown-linux-gnueabihf \
+    . /opt/pi-target \
+    && export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_LIBDIR="/usr/lib/$GNU_TARGET/pkgconfig:/usr/share/pkgconfig" \
+    && export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc \
+              CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+    && cargo build --locked --release --features gstreamer --target "$RUST_TARGET" \
     && mkdir /out \
-    && cp target/armv7-unknown-linux-gnueabihf/release/video-sync /out/ \
-    && { rustc --version; arm-linux-gnueabihf-gcc --version; \
+    && cp target/$RUST_TARGET/release/video-sync /out/ \
+    && { echo "$RUST_TARGET"; rustc --version; $GNU_TARGET-gcc --version; \
          pkg-config --modversion gstreamer-1.0 gstreamer-app-1.0; \
          sha256sum Cargo.lock; } > /out/build-info.txt
 

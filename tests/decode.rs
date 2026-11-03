@@ -11,12 +11,17 @@ use video_sync::{
 #[test]
 #[ignore = "requires generated media and native GStreamer decoder plugins"]
 fn decodes_prefetched_loops_and_recovers_after_skipping() {
-    let mut backend = backend::create(
-        BackendKind::Gstreamer,
-        Path::new("media/player-a.mp4"),
-        Decoder::Software,
-    )
-    .unwrap();
+    check_loops("media/player-a.mp4", Decoder::Software);
+}
+
+#[test]
+#[ignore = "requires generated HEVC media and native GStreamer decoder plugins"]
+fn hevc_decodes_prefetched_loops_and_recovers_after_skipping() {
+    check_loops("media/player-a-hevc.mp4", Decoder::SoftwareHevc);
+}
+
+fn check_loops(path: &str, decoder: Decoder) {
+    let mut backend = backend::create(BackendKind::Gstreamer, Path::new(path), decoder).unwrap();
     let session = Session {
         session_id: "decode-test".into(),
         sequence: 1,
@@ -106,9 +111,19 @@ fn failed_preparation_never_announces_ready() {
         .unwrap();
     let listening: serde_json::Value = serde_json::from_str(&line).unwrap();
     let address = listening["address"].as_str().unwrap();
-    for (media, error) in [
-        ("media/player-a.mp4", "frame rate/count"),
-        ("media/does-not-exist.mp4", "ffprobe failed"),
+    for (media, decoder, error) in [
+        ("media/player-a.mp4", "avdec_h264", "frame rate/count"),
+        ("media/does-not-exist.mp4", "avdec_h264", "ffprobe failed"),
+        (
+            "media/player-a.mp4",
+            "avdec_h265",
+            "does not match requested decoder",
+        ),
+        (
+            "media/player-a-hevc.mp4",
+            "avdec_h264",
+            "does not match requested decoder",
+        ),
     ] {
         let path =
             std::env::temp_dir().join(format!("video-sync-failed-{}.jsonl", uuid::Uuid::new_v4()));
@@ -121,6 +136,8 @@ fn failed_preparation_never_announces_ready() {
                 address,
                 "--backend",
                 "gstreamer",
+                "--decoder",
+                decoder,
                 "--media",
                 media,
                 "--startup-timeout",
@@ -141,5 +158,32 @@ fn failed_preparation_never_announces_ready() {
         let reply: Reply = read_message(BufReader::new(stream)).unwrap();
         assert!(reply.ready.is_empty());
         assert!(reply.config.start.is_none());
+    }
+}
+
+#[test]
+#[ignore = "requires generated H.264/HEVC media and native GStreamer decoder plugins"]
+fn wrong_decoder_rejects_codec_before_preroll() {
+    let session = Session {
+        session_id: "codec-mismatch".into(),
+        sequence: 1,
+        fps: 30,
+        frames: 90,
+        duration: 3.0,
+        start: None,
+    };
+    for (path, decoder) in [
+        ("media/player-a.mp4", Decoder::SoftwareHevc),
+        ("media/player-a-hevc.mp4", Decoder::Software),
+    ] {
+        let mut backend =
+            backend::create(BackendKind::Gstreamer, Path::new(path), decoder).unwrap();
+        let error = backend.prepare(&session, monotonic() + 30.0).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("does not match requested decoder"),
+            "{error}"
+        );
     }
 }

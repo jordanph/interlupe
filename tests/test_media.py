@@ -38,3 +38,17 @@ class MediaTests(unittest.TestCase):
         data["frames"][0]["best_effort_timestamp_time"] = "0.1"
         with self.assertRaisesRegex(ValueError, "nonzero"):
             self.inspect_fixture(data)
+
+    def test_hevc_uses_the_same_alignment_contract(self):
+        data = self.fixture()
+        data["streams"][0]["codec_name"] = "hevc"
+        self.assertEqual(self.inspect_fixture(data), self.inspect_fixture(self.fixture()))
+        data["frames"][2]["pict_type"] = "B"
+        with self.assertRaisesRegex(ValueError, "B frames"):
+            self.inspect_fixture(data)
+
+    def test_other_codecs_are_rejected(self):
+        data = self.fixture()
+        data["streams"][0]["codec_name"] = "vp9"
+        with self.assertRaisesRegex(ValueError, "H.264 or HEVC"):
+            self.inspect_fixture(data)

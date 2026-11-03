@@ -4,6 +4,15 @@ Status: design requirements, based on the current Rust player and physical
 `video-a` checks. Updated **3 November 2026**. This document does not change the
 Pi, build a new image, or claim that a minimal image has been validated.
 
+This document's measured baseline and detailed driver/plugin inventory are for
+the **Zero 2 W**. The application now also implements a Pi 4 H.264 path and a
+Pi 5 HEVC path; see [hardware targets and setup](hardware.md). A Pi 5 appliance
+needs AArch64 glibc/runtime libraries, its matched firmware/device tree and updated
+kernel, V4L2 stateless HEVC support, `h265parse` and `v4l2slh265dec` (`v4l2codecs`),
+and HEVC frame-inspection support in ffprobe. Do not reuse the Zero's H.264 module
+list or RAM/boot measurements as a Pi 5 baseline. Its minimal image and physical
+playback remain unvalidated.
+
 ## Recommended direction
 
 Build a **32-bit ARM hard-float Linux appliance for the Raspberry Pi Zero 2 W**:
