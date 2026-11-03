@@ -24,7 +24,7 @@ impl GstDisplay {
     }
 
     fn with_sink(path: &Path, decoder: Decoder, sink: &str) -> Result<Self> {
-        let decode = GstDecode::new(path, decoder)?;
+        let decode = GstDecode::for_display(path, decoder)?;
         let pipeline = gst::parse::launch(&format!(
             "appsrc name=display_input is-live=true format=time max-buffers=1 max-bytes=0 max-time=0 block=false leaky-type=downstream ! {sink} name=display_output sync=false async=false qos=false enable-last-sample=false"
         ))
@@ -69,9 +69,6 @@ impl PlaybackBackend for GstDisplay {
     }
 
     fn prepare(&mut self, session: &Session, deadline: f64) -> Result<()> {
-        self.decode.prepare(session, deadline)?;
-        self.fps = session.fps;
-        self.source.set_caps(Some(&self.decode.caps()?));
         // Open the DRM device before READY, with no frames queued or displayed.
         // Live appsrc does not preroll. Only deliver() starts output.
         self.pipeline
@@ -87,6 +84,21 @@ impl PlaybackBackend for GstDisplay {
             state == gst::State::Paused,
             "display did not reach PAUSED before readiness"
         );
+        let source_pad = self
+            .source
+            .static_pad("src")
+            .context("display source has no src pad")?;
+        let allowed = source_pad.peer_query_caps(None);
+        ensure!(!allowed.is_empty(), "display supports no video formats");
+        self.decode.set_output_caps(&allowed, source_pad)?;
+        self.decode.prepare(session, deadline)?;
+        self.fps = session.fps;
+        let caps = self.decode.caps()?;
+        ensure!(
+            caps.can_intersect(&allowed),
+            "decoded format is incompatible with display"
+        );
+        self.source.set_caps(Some(&caps));
         ensure!(monotonic() < deadline, "startup timeout preparing display");
         Ok(())
     }
@@ -172,7 +184,10 @@ impl Drop for GstDisplay {
 mod tests {
     use super::*;
     use std::hash::{DefaultHasher, Hash, Hasher};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     fn pixels(buffer: &gst::BufferRef) -> u64 {
         let mut hash = DefaultHasher::new();
@@ -192,10 +207,47 @@ mod tests {
         check_display("media/player-a-hevc.mp4", Decoder::SoftwareHevc);
     }
 
+    #[test]
+    #[ignore = "requires generated media, ffprobe and GStreamer software decoder"]
+    fn incompatible_display_format_fails_during_preparation() {
+        let mut display = GstDisplay::with_sink(
+            Path::new("media/player-a.mp4"),
+            Decoder::Software,
+            "capsfilter caps=video/x-raw,width=1 ! fakesink",
+        )
+        .unwrap();
+        let session = Session {
+            session_id: "incompatible-display".into(),
+            sequence: 1,
+            fps: 30,
+            frames: 90,
+            duration: 3.0,
+            start: None,
+        };
+        assert!(display.prepare(&session, monotonic() + 30.0).is_err());
+        assert_eq!(display.submitted, 0);
+    }
+
     fn check_display(path: &str, decoder: Decoder) {
         let mut display =
             GstDisplay::with_sink(Path::new(path), decoder, "fakesink signal-handoffs=true")
                 .unwrap();
+        let allocation_queries = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::clone(&allocation_queries);
+        display
+            .output
+            .static_pad("sink")
+            .unwrap()
+            .add_probe(gst::PadProbeType::QUERY_DOWNSTREAM, move |_, info| {
+                if let Some(query) = info.query()
+                    && let gst::QueryView::Allocation(allocation) = query.view()
+                    && allocation.get().0.is_some()
+                {
+                    requests.fetch_add(1, Ordering::SeqCst);
+                }
+                gst::PadProbeReturn::Ok
+            })
+            .unwrap();
         let observed = Arc::new(Mutex::new(Vec::new()));
         let received = Arc::clone(&observed);
         display.output.connect("handoff", false, move |values| {
@@ -215,13 +267,25 @@ mod tests {
             start: None,
         };
         // Reference pixels from one sequential decode with no seeks/prefetch.
-        let mut reference = GstDecode::new(Path::new(path), decoder).unwrap();
+        let mut reference = GstDecode::for_display(Path::new(path), decoder).unwrap();
         reference.prepare(&session, monotonic() + 30.0).unwrap();
         let hashes: Vec<_> = (0..90)
             .map(|index| pixels(reference.sample(index).unwrap().buffer().unwrap()))
             .collect();
         drop(reference);
         display.prepare(&session, monotonic() + 30.0).unwrap();
+        if matches!(decoder, Decoder::SoftwareHevc | Decoder::V4l2Hevc) {
+            let caps = display.decode.caps().unwrap();
+            assert_eq!(
+                caps.structure(0).unwrap().get::<String>("format").unwrap(),
+                "NV12"
+            );
+            assert!(!caps.features(0).unwrap().contains("memory:DMABuf"));
+        }
+        assert!(
+            allocation_queries.load(Ordering::SeqCst) > 0,
+            "decoder allocation never reached display"
+        );
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(
             observed.lock().unwrap().is_empty(),

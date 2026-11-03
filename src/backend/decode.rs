@@ -25,14 +25,34 @@ pub struct GstDecode {
 
 impl GstDecode {
     pub fn new(path: &Path, decoder: Decoder) -> Result<Self> {
+        Self::with_output(path, decoder, false)
+    }
+
+    pub(super) fn for_display(path: &Path, decoder: Decoder) -> Result<Self> {
+        Self::with_output(
+            path,
+            decoder,
+            matches!(decoder, Decoder::SoftwareHevc | Decoder::V4l2Hevc),
+        )
+    }
+
+    fn with_output(path: &Path, decoder: Decoder, linear: bool) -> Result<Self> {
         gst::init().context("initialize GStreamer")?;
         ensure!(
             gst::ElementFactory::find(decoder.factory()).is_some(),
             "requested decoder {} is not installed; no fallback selected",
             decoder.factory()
         );
+        // Pi HEVC surfaces use SAND tiling. The current Pi KMS stack accepts
+        // their caps but scans them out incorrectly; normalize display frames
+        // to linear NV12 with videoconvert while retaining hardware decoding.
+        let conversion = if linear {
+            "videoconvert ! video/x-raw,format=NV12 ! "
+        } else {
+            ""
+        };
         let pipeline = gst::parse::launch(&format!(
-            "filesrc name=input ! qtdemux name=demux demux.video_0 ! {} ! {} ! appsink name=frames sync=false max-buffers=4 drop=false enable-last-sample=false", decoder.parser(), decoder.factory()
+            "filesrc name=input ! qtdemux name=demux demux.video_0 ! {} ! {} ! {conversion}appsink name=frames sync=false max-buffers=4 drop=false enable-last-sample=false", decoder.parser(), decoder.factory()
         ))?.downcast::<gst::Pipeline>().map_err(|_| anyhow::anyhow!("expected GStreamer pipeline"))?;
         let input = pipeline.by_name("input").context("missing filesrc")?;
         input.set_property(
@@ -116,6 +136,29 @@ impl GstDecode {
         self.next_index = 0;
         self.first = Some(self.pull(2.0)?);
         self.validate_pts(self.first.as_ref().unwrap(), 0)
+    }
+
+    pub(super) fn set_output_caps(&mut self, caps: &gst::Caps, downstream: gst::Pad) -> Result<()> {
+        // The appsink/appsrc bridge must preserve the display's format and
+        // memory-feature constraints during decoder negotiation.
+        self.sink.set_caps(Some(caps));
+        // Stateless DMA-BUF decoders require downstream VideoMeta support.
+        // Forward allocation negotiation as well as caps across the bridge.
+        self.sink
+            .static_pad("sink")
+            .context("decoder sink has no pad")?
+            .add_probe(gst::PadProbeType::QUERY_DOWNSTREAM, move |_, info| {
+                if let Some(query) = info.query_mut()
+                    && matches!(query.view(), gst::QueryView::Allocation(_))
+                    && downstream.peer_query(query)
+                {
+                    gst::PadProbeReturn::Handled
+                } else {
+                    gst::PadProbeReturn::Ok
+                }
+            })
+            .context("install display allocation query bridge")?;
+        Ok(())
     }
 
     pub(super) fn caps(&self) -> Result<gst::Caps> {

@@ -6,8 +6,9 @@ fixture generation/validation, and standalone Pi diagnostics. The former
 for application architecture and backend details.
 
 The targets are **Zero 2 W and Pi 4** with H.264 on Raspberry Pi OS Lite
-**32-bit**, plus **Pi 5** with HEVC on updated Lite **64-bit**. Pi 4/Pi 5
-physical validation is pending; see the hardware guide for exact prerequisites. Buildroot is a later milestone.
+**32-bit**, plus **Pi 5** with HEVC on updated Lite **64-bit**. Zero 2 W and
+Pi 5 have physical decode/KMS evidence (Pi 5 at 720p30); Pi 4 remains unvalidated.
+See the hardware guide for exact prerequisites and measurement limits. Buildroot is a later milestone.
 For Rust cross-compilation, deployment and single-Pi testing, see
 [hardware development](hardware.md).
 

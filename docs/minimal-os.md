@@ -9,9 +9,11 @@ the **Zero 2 W**. The application now also implements a Pi 4 H.264 path and a
 Pi 5 HEVC path; see [hardware targets and setup](hardware.md). A Pi 5 appliance
 needs AArch64 glibc/runtime libraries, its matched firmware/device tree and updated
 kernel, V4L2 stateless HEVC support, `h265parse` and `v4l2slh265dec` (`v4l2codecs`),
-and HEVC frame-inspection support in ffprobe. Do not reuse the Zero's H.264 module
-list or RAM/boot measurements as a Pi 5 baseline. Its minimal image and physical
-playback remain unvalidated.
+`videoconvert` for linear NV12 display conversion, and HEVC frame-inspection
+support in ffprobe. Do not reuse the Zero's H.264 module list or RAM/boot
+measurements as a Pi 5 baseline. Pi 5 physical 720p30 decode/KMS checks now pass
+with user-confirmed pictures (see the hardware guide);
+its minimal image, resource baseline and 4K performance remain unvalidated.
 
 ## Recommended direction
 

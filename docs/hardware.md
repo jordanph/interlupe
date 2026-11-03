@@ -9,7 +9,7 @@ The implemented targets are:
 | --- | --- | --- | --- | --- |
 | Zero 2 W | Pi OS Lite 32-bit | `v4l2h264dec` | H.264 | Physical decode/KMS tests passed below |
 | Pi 4 | Pi OS Lite 32-bit | `v4l2h264dec` | H.264 | Hardware validation pending |
-| Pi 5 | Updated Pi OS Lite 64-bit (Trixie) | `v4l2slh265dec` | HEVC/H.265 | Hardware validation pending |
+| Pi 5 | Updated Pi OS Lite 64-bit (Trixie) | `v4l2slh265dec` | HEVC/H.265 | Physical 720p30 decode/KMS tests passed below |
 
 Edit and build on the Mac; deploy the binary over SSH and run it natively on
 the Pi. Docker is only the build environment. Rust supports decode-only
@@ -168,13 +168,21 @@ current/video-sync player --node player-a --backend kms --decoder v4l2h264dec \
   --media media/player-a.mp4 --startup-timeout 60 --output artifacts/manual-hdmi.jsonl
 ```
 
-The decoder prerolls and the output opens the DRM device before READY. No
+The output opens the DRM device, then the decoder prerolls before READY.
+The display’s allowed caps and allocation queries are forwarded across the
+appsink/appsrc bridge so the decoder negotiates a scanout-compatible format
+and receives the sink’s VideoMeta support. No
 video buffers are sent to the output until the shared timeline selects a frame.
 Selected samples retain hardware memory/video metadata and are passed through
 an [appsrc](https://gstreamer.freedesktop.org/documentation/app/appsrc.html) to
 [kmssink](https://gstreamer.freedesktop.org/documentation/kms/index.html).
-Frame timestamps are rewritten to increase across loops. Pixel data is not
-explicitly copied by the application.
+Frame timestamps are rewritten to increase across loops. H.264 samples retain
+hardware memory without an explicit application pixel copy. **HEVC display
+normalizes decoded frames to linear NV12 through `videoconvert` before appsink**:
+the tested Pi stack accepts tiled DMA-BUF caps but displays corrupted pixels.
+This conversion costs CPU and memory bandwidth; HEVC hardware decoding stays
+explicitly enabled. Decode-only mode retains its original decoder output.
+The later metadata-only buffer copy preserves the converted sample's memory.
 
 The sink uses `sync=false` because the player already schedules submissions.
 Appsrc retains at most one pending frame and replaces old queued frames when
@@ -251,3 +259,81 @@ These are Linux userspace/software-decoder checks, not a physical Pi 5 test.
 Pi 5 V4L2 HEVC decode, hardware surface handoff to KMS, visible image quality,
 looping and 4K performance still require validation on the actual board. No Pi
 was deployed to or changed during this implementation.
+
+## Initial frame-count checks on video-b — 3 November 2026
+
+Deployed the ARM64 Rust release to a physical **Raspberry Pi 5**, running
+Raspberry Pi OS Trixie 64-bit, kernel `6.18.50+rpt-rpi-2712`, and GStreamer
+1.26.2. The player explicitly used `v4l2slh265dec` hardware HEVC decoding;
+there was no software fallback. The test fixture was **1280×720 at 30 fps**.
+
+The 15-second decode test passed **450/450 frames**, five loops, no drops,
+and **0.13 ms** maximum same-host decoded-frame delivery error. Evidence:
+`artifacts/pi-runs/20261103T090051Z-48337/`.
+
+The first Rust HDMI test failed with `not-negotiated`: an unconstrained appsink
+selected the tiled `NV12_128C8` raw format, which kmssink rejected. A direct
+GStreamer pipeline successfully negotiated DMA-BUF `DMA_DRM` with the Broadcom
+NV12 modifier. Passing display caps upstream alone exposed a second requirement:
+the stateless decoder requires downstream VideoMeta allocation support.
+The bridge now forwards both display caps and allocation queries before preroll,
+while retaining decoded buffer memory and metadata for display.
+
+After this fix, the 30-second Rust HDMI test passed **900/900 submitted and
+900/900 sink-rendered frames**, ten loops, and zero dropped frames. Maximum
+same-host submission error was **0.21 ms**. Evidence:
+`artifacts/pi-runs/20261103T090800Z-49387/`. Both Rust processes stopped after
+testing, and `vcgencmd get_throttled` reported `0x0`. The initial versioned release
+was `c75159fb1fc7d27e4e3ef5e0cca0d25730d040a297f0971e93af8ecd44df57fd`.
+
+Host formatting/Clippy, nine Rust tests and seven Python tests passed. The
+feature-enabled Docker build and all five decoder/three display regressions
+passed, including allocation queries reaching the display before output and
+incompatible display formats failing preparation. The final ARM64 build and
+revised display path were deployed; the revised path has not been rerun on the
+Zero 2 W. Previous physical Zero evidence above predates this change.
+
+These checks confirmed 720p30 hardware decoding, looping and sink software
+counts, but **did not validate correct pixels**. Subsequent user photos showed
+mostly red output, repeated timestamps and stepped strips. Both this Rust path
+and direct `v4l2slh265dec ! kmssink` playback were visibly corrupt despite
+successful negotiation and rendered counts. See the linear-NV12 correction below.
+1080p/4K playback and physical inter-display synchronization remain unverified.
+No boot service was installed; the deployed binary remains available for the
+next test.
+
+## Pi 5 picture correction and visual confirmation — 3 November 2026
+
+User photos disproved picture correctness for the initial DMA-BUF KMS path:
+colour bars became mostly red with repeated timestamps and stepped diagonal
+strips. The same corruption reproduced in direct GStreamer hardware-to-KMS
+playback, outside the Rust bridge. A hardware-decoded frame converted to PNG
+on the Pi looked correct, localizing the failure to tiled surface display rather
+than the encoded file or basic HEVC decoding. The underlying driver/plugin
+layout incompatibility has not been isolated to a specific upstream component.
+
+The HEVC display path now runs `v4l2slh265dec ! videoconvert !
+video/x-raw,format=NV12` before appsink. This explicitly converts SAND/tiled
+surfaces into linear NV12 while keeping hardware HEVC decoding; decode-only
+mode is unchanged. The user confirmed correct colour bars, diagonal stripe and
+checkerboard in both the direct linear-NV12 test and the revised Rust player.
+H.264 display does not add this conversion.
+
+The visually confirmed **60-second Rust test** delivered **1800/1800 frames**,
+**20 loops**, **1800 sink-rendered frames** and **zero drops**. Maximum same-host
+submission error was **0.21 ms**. Evidence:
+`artifacts/pi-runs/video-b-linear-rust-1/`, plus `artifacts/video-b-linear-*.log`.
+The deployed release is
+`6fcab4d0bf3bfcbb97c12b7a98d2689399a20246c6c65c6a0ef7d29653492da9`.
+All player/coordinator processes stopped, with throttling still `0x0`.
+
+A `ps` snapshot after about 31 seconds reported player CPU **23.5% of one core**
+and **28,688 KiB RSS**. This is a single process snapshot including startup;
+RSS excludes kernel/decoder/display allocations. The extra conversion has CPU
+and memory-bandwidth costs: do not extrapolate these 720p30 results to 4K.
+1080p/4K performance and inter-display synchronization remain unverified.
+
+The display regression now explicitly requires linear NV12 without DMA-BUF
+caps for HEVC, alongside pixel identity through loops/skips, allocation-query
+forwarding and incompatible-format rejection. Host checks and feature-enabled
+Clippy/unit tests pass. All five decoder and three display regressions pass.
