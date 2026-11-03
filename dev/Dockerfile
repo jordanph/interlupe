@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
-COPY tests/decode.rs ./tests/decode.rs
+COPY tests ./tests
 RUN cargo clippy --locked --features gstreamer --all-targets -- -D warnings \
     && cargo test --locked --features gstreamer \
     && cargo build --locked --release --features gstreamer \

@@ -1,4 +1,4 @@
-.PHONY: test rust-check rust-lab rust-decode rust-decode-build lab docker pi fixtures hardware-build hardware-deploy hardware-test hardware-display hardware-pair
+.PHONY: test rust-check rust-lab rust-decode rust-decode-build lab docker pi fixtures hardware-build hardware-deploy hardware-test hardware-display hardware-pair hardware-service-render hardware-service-stage hardware-service-install hardware-service-status hardware-service-stop hardware-recovery
 .DEFAULT_GOAL := test
 
 rust-decode-build:
@@ -49,3 +49,24 @@ hardware-display:
 # Two physical Pis; existing releases/media, hardware decode only.
 hardware-pair:
 	python3 tools/pi_pair.py --host-a "$(HOST_A)" --host-b "$(HOST_B)" --duration "$(or $(DURATION),300)"
+
+# Render reviewable units, or install/enable them on an explicitly named Pi.
+SERVICE_ARGS ?=
+hardware-service-render:
+	python3 tools/pi_service.py render $(SERVICE_ARGS)
+
+hardware-service-install:
+	python3 tools/pi_service.py install --host "$(HOST)" $(SERVICE_ARGS)
+
+hardware-service-status:
+	python3 tools/pi_service.py status --host "$(HOST)" $(SERVICE_ARGS)
+
+hardware-service-stop:
+	python3 tools/pi_service.py stop --host "$(HOST)" $(SERVICE_ARGS)
+
+hardware-service-stage:
+	python3 tools/pi_service.py stage --host "$(HOST)" $(SERVICE_ARGS)
+
+# Bounded hardware-decode restart/rejoin test; no sudo or display requirement.
+hardware-recovery:
+	python3 tools/pi_recovery.py --host-a "$(HOST_A)" --host-b "$(HOST_B)"

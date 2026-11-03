@@ -203,27 +203,29 @@ verified, production images can omit ffprobe and its FFmpeg libraries.
 
 ### Bound production telemetry
 
-The player currently requires an output file and writes a JSON record for every
-frame. A retained 30-second run produced 325,779 bytes, roughly **37 MiB/hour**
+Finite diagnostic mode writes a JSON record for every frame. A retained
+30-second run produced 325,779 bytes, roughly **37 MiB/hour**
 or **0.9 GiB/day** at the same rate. This is a sample-based estimate, not a fixed
 record size. Continuous per-frame SD logging is unsuitable for a minimal image;
 putting the same unbounded file on tmpfs would eventually exhaust RAM instead.
 
-Add sampled health summaries, bounded diagnostic capture and rotation/retention.
-Keep errors, recovery events and useful timing aggregates. Full frame logs
-should be enabled explicitly for a limited test and collected by the Mac.
+The new unattended mode uses periodic summaries and size-bounded rotation; see
+[its logging policy](unattended.md). Keep full frame capture limited to diagnostics
+and collect all retained segments required by the timing report.
 
 ### Define long-lived service behavior
 
-The existing hardware runner starts a finite session and stops both processes.
-It is not a boot service. The current player exits when session duration ends;
-a coordinator session change also requires a player restart. Blindly respawning
-against an expired session can create a restart loop.
+The finite hardware runner remains a diagnostic tool. The application now also
+supports indefinite sessions, retry/backoff, session replacement, bounded health
+logs and Pi OS boot services; see [unattended playback](unattended.md). A restarted
+player rejoins the existing timeline. A restarted coordinator creates a new
+readiness barrier/session; persistent coordinator timelines remain future work.
 
-Before unattended deployment, define session renewal, coordinator replacement,
-startup retry/backoff, crash restart and late-join behavior. A supervisor can
-restart a process, but cannot supply those application semantics. Integrate
-clock quality/readiness without stepping an active playback timeline.
+Production services use bounded volatile logging. For Buildroot, preserve the
+same process supervision and runtime-directory behavior with the selected init
+system. Validate power-on recovery and long-duration operation before treating
+this as a production appliance. Chrony readiness gating and hardware watchdog
+recovery are still separate work.
 
 ## Fast boot requirements
 

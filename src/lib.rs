@@ -5,3 +5,5 @@ pub mod media;
 pub mod player;
 pub mod protocol;
 pub mod timeline;
+
+pub mod telemetry;

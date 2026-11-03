@@ -26,6 +26,9 @@ pub struct CoordinatorArgs {
     pub frames: u32,
     #[arg(long, default_value_t = 15.0)]
     pub duration: f64,
+    /// Start another session after a finite session expires. Duration 0 runs indefinitely.
+    #[arg(long)]
+    pub renew: bool,
     #[arg(long, default_value_t = 3.0)]
     pub lead: f64,
 }
@@ -35,6 +38,7 @@ pub struct State {
     ready: BTreeSet<String>,
     config: Session,
     lead: f64,
+    renew: bool,
 }
 
 impl State {
@@ -45,10 +49,10 @@ impl State {
         );
         ensure!(
             args.duration.is_finite()
-                && args.duration > 0.0
+                && args.duration >= 0.0
                 && args.lead.is_finite()
                 && args.lead > 0.0,
-            "duration and lead must be finite and positive"
+            "duration must be finite and nonnegative; lead must be finite and positive"
         );
         let nodes: BTreeSet<_> = args.nodes.iter().cloned().collect();
         ensure!(
@@ -61,6 +65,7 @@ impl State {
             nodes,
             ready: BTreeSet::new(),
             lead: args.lead,
+            renew: args.renew,
             config: Session {
                 session_id: uuid::Uuid::new_v4().to_string(),
                 sequence: 1,
@@ -74,6 +79,18 @@ impl State {
 
     pub fn reply(&mut self, request: Request, received: f64) -> Result<Reply> {
         ensure!(self.nodes.contains(&request.node), "unknown node");
+        if self.renew
+            && self.config.duration > 0.0
+            && self
+                .config
+                .start
+                .is_some_and(|start| received >= start + self.config.duration)
+        {
+            self.config.session_id = uuid::Uuid::new_v4().to_string();
+            self.config.sequence += 1;
+            self.config.start = None;
+            self.ready.clear();
+        }
         if matches!(request.action, Action::Ready) {
             ensure!(
                 request.session_id.as_ref() == Some(&self.config.session_id),
@@ -152,6 +169,7 @@ mod tests {
             fps: 30,
             frames: 90,
             duration: 15.0,
+            renew: false,
             lead: 3.0,
         })
         .unwrap()
@@ -166,6 +184,40 @@ mod tests {
         let a = Request::new("a", Action::Ready, Some(&s.config));
         assert_eq!(s.reply(a, 0.0).unwrap().config.start, Some(start));
     }
+    #[test]
+    fn renewal_rejects_old_ready_and_requires_a_new_barrier() {
+        let mut s = state();
+        s.renew = true;
+        let a = Request::new("a", Action::Ready, Some(&s.config));
+        s.reply(a, 0.0).unwrap();
+        let b = Request::new("b", Action::Ready, Some(&s.config));
+        let old = s.reply(b, 0.0).unwrap().config;
+        let stale = Request::new("a", Action::Ready, Some(&old));
+        assert!(s.reply(stale, old.start.unwrap() + old.duration).is_err());
+        assert_ne!(s.config.session_id, old.session_id);
+        assert_eq!(s.config.sequence, old.sequence + 1);
+        assert!(s.config.start.is_none());
+        assert!(s.ready.is_empty());
+        let a = Request::new("a", Action::Ready, Some(&s.config));
+        assert!(s.reply(a, monotonic()).unwrap().config.start.is_none());
+        let b = Request::new("b", Action::Ready, Some(&s.config));
+        assert!(s.reply(b, monotonic()).unwrap().config.start.is_some());
+    }
+
+    #[test]
+    fn indefinite_session_does_not_expire_or_reset_for_rejoining_nodes() {
+        let mut s = state();
+        s.config.duration = 0.0;
+        s.renew = true;
+        for node in ["a", "b"] {
+            let r = Request::new(node, Action::Ready, Some(&s.config));
+            s.reply(r, monotonic()).unwrap();
+        }
+        let old = s.config.clone();
+        let ready = Request::new("a", Action::Ready, Some(&old));
+        assert_eq!(s.reply(ready, monotonic() + 86400.0).unwrap().config, old);
+    }
+
     #[test]
     fn rejects_stale_unknown_and_mismatched_nodes() {
         let mut s = state();
