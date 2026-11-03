@@ -99,6 +99,8 @@ impl PlaybackBackend for GstDisplay {
             "decoded format is incompatible with display"
         );
         self.source.set_caps(Some(&caps));
+        // Reject unsupported SAND metadata before announcing READY.
+        super::sand::kms_buffer(self.decode.prepared_sample()?)?;
         ensure!(monotonic() < deadline, "startup timeout preparing display");
         Ok(())
     }
@@ -107,10 +109,7 @@ impl PlaybackBackend for GstDisplay {
         self.check_error()?;
         let sample = self.decode.sample(absolute)?;
         // Copy only buffer metadata: retain hardware surfaces without copying pixels.
-        let mut buffer = sample
-            .buffer()
-            .context("display sample has no buffer")?
-            .copy();
+        let mut buffer = super::sand::kms_buffer(&sample)?;
         let buffer_ref = buffer.get_mut().context("display buffer is not writable")?;
         let pts = gst::ClockTime::from_nseconds(
             ((absolute as u128 * 1_000_000_000) / u128::from(self.fps)) as u64,

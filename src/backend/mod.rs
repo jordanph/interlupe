@@ -9,6 +9,8 @@ use crate::protocol::Session;
 mod decode;
 #[cfg(feature = "gstreamer")]
 mod display;
+#[cfg(feature = "gstreamer")]
+mod sand;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum BackendKind {

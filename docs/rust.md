@@ -120,12 +120,14 @@ fallback. A build without the feature rejects the GStreamer backend immediately.
 For HEVC, explicitly select `--decoder avdec_h265` for software tests or
 `--decoder v4l2slh265dec` for Pi 5 hardware decoding. The selected decoder
 chooses `h264parse` or `h265parse`, and a codec mismatch fails before READY.
-Hardware factory absence always fails without a fallback. For HDMI, HEVC frames
-are converted from the Pi's tiled layout to **linear NV12** using `videoconvert`
-before crossing the appsink/appsrc bridge. This avoids visible corruption on the
-tested Pi 5 KMS stack; the extra conversion is CPU work, not software HEVC
-decoding. H.264 display and decode-only paths do not add this conversion. See the
-[Pi 5 setup](hardware.md#pi-5-setup) for kernel/package prerequisites.
+Hardware factory absence always fails without a fallback. For HDMI, Pi HEVC
+frames retain their SAND128 DMA-BUF memory across the appsink/appsrc bridge.
+The KMS adapter translates packed tile strides into the column heights expected
+by the updated Pi driver, without pixel conversion or modification of the
+decoder's original metadata. Unsupported layouts fail before READY. Software
+HEVC display tests use linear NV12; H.264 and decode-only behavior is unchanged.
+See the [SAND metadata fix](hardware.md#pi-5-sand-metadata-fix--3-november-2026)
+and [Pi 5 setup](hardware.md#pi-5-setup) for details and prerequisites.
 
 Generate HEVC fixtures with `python3 tools/media.py generate media --codec hevc`.
 They use separate `player-a-hevc.mp4`/`player-b-hevc.mp4` names, 8-bit 4:2:0,

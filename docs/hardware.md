@@ -9,7 +9,7 @@ The implemented targets are:
 | --- | --- | --- | --- | --- |
 | Zero 2 W | Pi OS Lite 32-bit | `v4l2h264dec` | H.264 | Physical decode/KMS tests passed below |
 | Pi 4 | Pi OS Lite 32-bit | `v4l2h264dec` | H.264 | Hardware validation pending |
-| Pi 5 | Updated Pi OS Lite 64-bit (Trixie) | `v4l2slh265dec` | HEVC/H.265 | Physical 720p30 decode/KMS tests passed below |
+| Pi 5 | Updated Pi OS Lite 64-bit (Trixie) | `v4l2slh265dec` | HEVC/H.265 | Physical 720p30 and 4K30 decode/KMS evidence below |
 
 Edit and build on the Mac; deploy the binary over SSH and run it natively on
 the Pi. Docker is only the build environment. Rust supports decode-only
@@ -26,8 +26,9 @@ could produce corrupt HEVC output with this plugin, and that updating fixed it
 Plugin presence alone does not validate decoded images, KMS format negotiation,
 loop seeking, or performance. These still require the actual Pi 5.
 
-Start with 720p30, then validate 1080p30. HEVC media can also be 4K30, but 4K
-throughput, memory use and HDMI output have not been validated by this project.
+Physical 720p30 and 4K30 playback have been tested; 1080p30 has not been tested
+separately. The initial 4K30 failure with linear-NV12 conversion was corrected
+by translating SAND metadata at the KMS boundary (see the final section below).
 The initial contract remains 30 fps, no B frames, a keyframe at frame zero, and
 matching frame counts/loop durations across nodes. Different nodes may use
 different codecs; no protocol or coordinator change is needed.
@@ -177,12 +178,13 @@ Selected samples retain hardware memory/video metadata and are passed through
 an [appsrc](https://gstreamer.freedesktop.org/documentation/app/appsrc.html) to
 [kmssink](https://gstreamer.freedesktop.org/documentation/kms/index.html).
 Frame timestamps are rewritten to increase across loops. H.264 samples retain
-hardware memory without an explicit application pixel copy. **HEVC display
-normalizes decoded frames to linear NV12 through `videoconvert` before appsink**:
-the tested Pi stack accepts tiled DMA-BUF caps but displays corrupted pixels.
-This conversion costs CPU and memory bandwidth; HEVC hardware decoding stays
-explicitly enabled. Decode-only mode retains its original decoder output.
-The later metadata-only buffer copy preserves the converted sample's memory.
+hardware memory without an explicit application pixel copy. **Pi HEVC display
+also retains the decoder's SAND128 DMA-BUF surfaces without pixel conversion**.
+The bridge translates packed tile strides in VideoMeta into per-plane column
+heights for the Pi KMS driver, on a shallow buffer copy. It preserves the
+decoder sample, memory ownership and plane offsets. Unsupported SAND metadata
+fails before READY. Software HEVC display tests still normalize to linear NV12;
+hardware decode-only mode retains its original output and metadata.
 
 The sink uses `sync=false` because the player already schedules submissions.
 Appsrc retains at most one pending frame and replaces old queued frames when
@@ -304,6 +306,9 @@ next test.
 
 ## Pi 5 picture correction and visual confirmation — 3 November 2026
 
+This records the earlier linear-NV12 workaround, superseded by the SAND metadata
+fix at the end of this document.
+
 User photos disproved picture correctness for the initial DMA-BUF KMS path:
 colour bars became mostly red with repeated timestamps and stepped diagonal
 strips. The same corruption reproduced in direct GStreamer hardware-to-KMS
@@ -337,3 +342,138 @@ The display regression now explicitly requires linear NV12 without DMA-BUF
 caps for HEVC, alongside pixel identity through loops/skips, allocation-query
 forwarding and incompatible-format rejection. Host checks and feature-enabled
 Clippy/unit tests pass. All five decoder and three display regressions pass.
+
+## Pi 5 4K30 hardware test — 3 November 2026
+
+Tested the same deployed release
+`6fcab4d0bf3bfcbb97c12b7a98d2689399a20246c6c65c6a0ef7d29653492da9`
+on physical `video-b` (Pi 5, Trixie 64-bit, kernel
+`6.18.50+rpt-rpi-2712`, GStreamer 1.26.2). A separate
+`player-a-hevc-4k30.mp4` fixture preserves the existing media: 3840×2160,
+30 fps, 90 frames, no B frames, keyframes at 0/30/60, approximately 21.8 Mbps.
+The project validator checked its frame timestamps and structure. Decoder
+selection remained explicitly `v4l2slh265dec`, with no software fallback.
+Read-only libdrm queries during playback confirmed **3840×2160 at 60 Hz**
+active scanout; video content remained 30 fps.
+
+| Test | Expected frames | Delivered / sink-rendered | Maximum delivery/submission error | Result |
+| --- | ---: | ---: | ---: | --- |
+| Hardware decode, 15 seconds | 450 | 450 / not applicable | 0.121 ms | Passed; no drops or 33 ms deadline violations |
+| Rust KMS, 120 seconds | 3600 | 36 / 36 | 10,861.579 ms | Failed; 1% coverage, 29 recorded submissions over 33 ms |
+| Rust KMS without debug logging, 15 seconds | 450 | 14 / 14 | 10,832.431 ms | Failed; 3.11% coverage |
+
+The long KMS run recorded 3,466 skipped timeline frames, with a further
+98-frame tail never submitted. Sink-reported drops were zero: those counts
+only cover frames that reached the sink and do not establish timeline coverage.
+Skipped loop indices also mean the smoke report's `completed_loops` field is
+timeline progress, not evidence of successfully playing that many full loops.
+
+Isolated, unclocked GStreamer probes using the same 90-frame fixture and
+`fakesink sync=false` completed hardware decode in **0.665 seconds**, versus
+**10.976 seconds** with `videoconvert ! video/x-raw,format=NV12` added
+(about 8.2 frames/second including startup). This identifies the current linear
+conversion path as a throughput bottleneck independently of Rust scheduling
+and KMS output. The no-debug repeat also excludes diagnostic logging as the
+sole cause. These short fixture probes do not establish capacity for arbitrary
+4K media or a sustained maximum bitrate.
+
+One-second process/thermal samples during the long run peaked at **60.4°C**,
+**126,528 KiB player RSS**, and **93.4% of one core** for the player's
+process-lifetime average CPU reading. All throttling readings were `0x0`.
+RSS excludes kernel/decoder/display allocations, and these CPU readings are
+not instantaneous peaks.
+
+**4K HDMI playback failed with the linear-conversion implementation.** Correct 720p
+pictures depend on linear conversion because the earlier tiled display path
+was corrupt; removing that conversion without correcting and validating the
+surface layout is not an established fix. 1080p performance remains untested.
+Submission timestamps are not page-flip or physical display measurements, so
+the inter-display 33 ms requirement remains unverified. No visual confirmation
+was obtained for this 4K run.
+
+Evidence, commands/harnesses, fixture validation, resource samples, pipeline
+diagnostics and an aggregate `summary.json` are retained locally in
+`artifacts/pi-runs/pi5-4k30-20261103/` and on the Pi in
+`~/video-sync/artifacts/pi5-4k30-20261103/` (ignored by Git). No application code,
+release selection, system packages, clocks or services were changed for this
+test. All test processes were stopped afterward.
+
+## Pi 5 SAND metadata fix — 3 November 2026
+
+The corruption was a **tile-stride interpretation mismatch**, not a requirement
+to convert the decoded pixels. The installed GStreamer 1.26.2 decoder exported
+SAND128 DMA-BUFs with `NV12_128C8` VideoMeta and packed tile geometry:
+`GST_VIDEO_TILE_MAKE_STRIDE` stores X tile count in the lower 16 bits and Y
+tile count in the upper 16. The tiles are 128×8 bytes for luma and 128×4
+for chroma. At 4K, both packed strides were `0x010e001e` = **17,694,750**
+(30 columns × 270 tiles tall).
+
+The [GStreamer KMS importer](https://github.com/GStreamer/gstreamer/blob/1.26.2/subprojects/gst-plugins-bad/sys/kms/gstkmssink.c)
+copies VideoMeta strides into framebuffer pitches. With parameter-zero
+`NV12:0x0700000000000004`, the
+[Pi 6.18 display driver](https://github.com/raspberrypi/linux/blob/rpi-6.18.y/drivers/gpu/drm/vc4/vc4_plane.c)
+expects **column heights in pixel rows** there: **2160 for Y, 1080 for UV**.
+Tracing `drmModeAddFB2WithModifiers` confirmed the unmodified direct GStreamer
+pipeline passed 17,694,750 for both pitches, explaining the corrupted scanout
+despite successful negotiation and rendered counts. At 720p, the equivalent
+incorrect value was 5,898,250 rather than 720/360.
+
+`src/backend/sand.rs` now translates this metadata only for the exact
+SAND128 DMA-BUF caps and supported VideoMeta layout. It derives each column
+height from the negotiated tile geometry, including padding, rather than
+assuming the visible frame height. It rewrites VideoMeta on the display's
+shallow buffer copy; DMA-BUF memory and offsets are retained, and the decoder's
+original metadata is untouched. The DRM modifier continues to describe the
+tiled layout. This metadata is specifically for KMS import; it is not a linear
+pixel representation for software converters. Hardware display negotiation
+explicitly requires SAND128 DMA-BUF output and adds no `videoconvert`.
+
+This adapter is validated against the updated Pi 6.18 driver and installed
+GStreamer 1.26.2 packages described above; other driver/metadata conventions
+need separate validation. Unexpected layouts fail preparation instead of
+silently reintroducing CPU conversion or corrupted output. No system packages,
+GStreamer libraries or kernel files were patched. Raspberry Pi's
+[PiSP hardware converter](https://github.com/raspberrypi/libpisp/blob/main/src/gst/usage.md)
+was investigated as an alternative; it is not needed for this fix.
+
+The first 60-second 4K30 Rust test passed **1800/1800 submissions and sink-rendered
+frames**, **20 complete loops**, **zero drops**, and **0.205 ms** maximum
+same-host submission error. The user confirmed **correct pictures and smooth
+motion** during this run. The player CPU snapshot after 22 seconds was **1.9%
+of one core** with **40,160 KiB RSS**, versus the previous conversion run's
+93.4% lifetime-average CPU peak and 126,528 KiB peak RSS. These process readings
+exclude kernel/decoder/display allocations and are not instantaneous CPU peaks.
+
+The final deployed release is
+`fbeb09a15c117f39023c610915797b2a4bf1e0e6c57e16fc424e5176f52b7c9d`.
+Its **120-second 4K30 KMS acceptance test** passed **3600/3600 frames submitted
+and sink-rendered**, **40 complete loops**, **zero skipped frames**, **zero
+sink-reported drops**, and **zero submission errors over 33 ms**. Submission
+error was **0.100 ms median, 0.119 ms p95, 0.134 ms p99, and 0.234 ms maximum**;
+the largest recorded loop-boundary submission error was **0.125 ms**. A trace
+confirmed DRM received 2160/1080 pitches with the original SAND modifier.
+Read-only DRM queries confirmed 3840×2160 at 60 Hz scanout for the 30 fps video.
+
+One-second samples in that run recorded **40,320 KiB peak player RSS**, **60.4°C
+maximum temperature**, and `throttled=0x0` throughout. The process-lifetime CPU
+average peaked at **7.1% of one core during startup** and settled near **1.6%**
+late in the run. The output has no CPU pixel conversion.
+
+Host formatting/Clippy, nine Rust tests and seven Python tests passed.
+Feature-enabled Clippy and 13 unit tests passed, including padded/per-plane
+SAND pitches, malformed layout rejection, retained memory identity and decoder
+metadata ownership. All five decoder and three display integration tests passed;
+the two-node Docker software-decode lab passed. ARM64 and ARMv7 releases built.
+The final release also passed 15-second physical regressions at 720p30 KMS
+(450/450 submitted and rendered, 0.215 ms maximum submission error) and 4K30
+decode-only (450/450 frames, 0.130 ms maximum delivery error), both without drops.
+These software tests complement the physical Pi run; they do not emulate SAND
+scanout. The user-confirmed visual run supplies the picture check.
+
+Local evidence is in `artifacts/pi5-conversion-investigation/`, with hardware
+logs also under `~/video-sync/artifacts/conversion-investigation/` on the Pi.
+The prior release is retained for rollback. Timing here is single-node
+submission timing, **not physical inter-display skew** or page-flip feedback;
+the project's physical 33 ms synchronization requirement still needs a
+multi-display measurement. The short synthetic fixture does not establish
+arbitrary-content, bitrate, thermal-soak or multi-day reliability limits.

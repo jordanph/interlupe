@@ -7,7 +7,7 @@ for application architecture and backend details.
 
 The targets are **Zero 2 W and Pi 4** with H.264 on Raspberry Pi OS Lite
 **32-bit**, plus **Pi 5** with HEVC on updated Lite **64-bit**. Zero 2 W and
-Pi 5 have physical decode/KMS evidence (Pi 5 at 720p30); Pi 4 remains unvalidated.
+Pi 5 have physical decode/KMS evidence (Pi 5 at 720p30 and 4K30); Pi 4 remains unvalidated.
 See the hardware guide for exact prerequisites and measurement limits. Buildroot is a later milestone.
 For Rust cross-compilation, deployment and single-Pi testing, see
 [hardware development](hardware.md).

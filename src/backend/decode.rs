@@ -29,27 +29,25 @@ impl GstDecode {
     }
 
     pub(super) fn for_display(path: &Path, decoder: Decoder) -> Result<Self> {
-        Self::with_output(
-            path,
-            decoder,
-            matches!(decoder, Decoder::SoftwareHevc | Decoder::V4l2Hevc),
-        )
+        Self::with_output(path, decoder, true)
     }
 
-    fn with_output(path: &Path, decoder: Decoder, linear: bool) -> Result<Self> {
+    fn with_output(path: &Path, decoder: Decoder, display: bool) -> Result<Self> {
         gst::init().context("initialize GStreamer")?;
         ensure!(
             gst::ElementFactory::find(decoder.factory()).is_some(),
             "requested decoder {} is not installed; no fallback selected",
             decoder.factory()
         );
-        // Pi HEVC surfaces use SAND tiling. The current Pi KMS stack accepts
-        // their caps but scans them out incorrectly; normalize display frames
-        // to linear NV12 with videoconvert while retaining hardware decoding.
-        let conversion = if linear {
-            "videoconvert ! video/x-raw,format=NV12 ! "
-        } else {
-            ""
+        // Keep Pi HEVC surfaces in hardware memory. The display bridge converts
+        // GStreamer's packed tile strides to DRM SAND column-height pitches;
+        // videoconvert would otherwise untile every pixel on the CPU.
+        let conversion = match (display, decoder) {
+            (true, Decoder::V4l2Hevc) => {
+                "video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format=NV12:0x0700000000000004 ! "
+            }
+            (true, Decoder::SoftwareHevc) => "videoconvert ! video/x-raw,format=NV12 ! ",
+            _ => "",
         };
         let pipeline = gst::parse::launch(&format!(
             "filesrc name=input ! qtdemux name=demux demux.video_0 ! {} ! {} ! {conversion}appsink name=frames sync=false max-buffers=4 drop=false enable-last-sample=false", decoder.parser(), decoder.factory()
@@ -162,11 +160,14 @@ impl GstDecode {
     }
 
     pub(super) fn caps(&self) -> Result<gst::Caps> {
-        self.first
-            .as_ref()
-            .and_then(|sample| sample.caps())
+        self.prepared_sample()?
+            .caps()
             .map(ToOwned::to_owned)
             .context("prepared decoder sample has no caps")
+    }
+
+    pub(super) fn prepared_sample(&self) -> Result<&gst::Sample> {
+        self.first.as_ref().context("decoder has not prerolled")
     }
 
     /// Retain the selected sample's memory and video metadata for display.
