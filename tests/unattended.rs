@@ -1,13 +1,15 @@
 //! Real TCP/process tests: no video hardware required.
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     fs,
-    net::TcpListener,
+    io::BufReader,
+    net::{SocketAddr, TcpListener, TcpStream},
     path::PathBuf,
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
+use video_sync::protocol::{Action, Request, read_message, write_message};
 
 struct Lab {
     children: Vec<Child>,
@@ -68,6 +70,22 @@ impl Lab {
             path.to_str().unwrap(),
         ])
     }
+    fn elected_player(&mut self, node: &str) -> usize {
+        let config = self.dir.join("cluster.json");
+        let vote = self.dir.join(format!("{node}.vote"));
+        let output = self.dir.join(format!("{node}.jsonl"));
+        self.spawn(&[
+            "player",
+            "--node",
+            node,
+            "--cluster",
+            config.to_str().unwrap(),
+            "--election-state",
+            vote.to_str().unwrap(),
+            "--output",
+            output.to_str().unwrap(),
+        ])
+    }
     fn records(&self, node: &str) -> Vec<Value> {
         fs::read_to_string(self.dir.join(format!("{node}.jsonl")))
             .unwrap_or_default()
@@ -86,6 +104,90 @@ impl Lab {
         self.children[index].kill().unwrap();
         self.children[index].wait().unwrap();
     }
+}
+
+fn probe(address: SocketAddr) -> Option<Value> {
+    let timeout = Duration::from_millis(200);
+    let mut stream = TcpStream::connect_timeout(&address, timeout).ok()?;
+    stream.set_read_timeout(Some(timeout)).ok()?;
+    stream.set_write_timeout(Some(timeout)).ok()?;
+    write_message(&mut stream, &Request::new("a", Action::Prepare, None)).ok()?;
+    read_message(BufReader::new(stream)).ok()
+}
+
+#[test]
+fn first_online_coordinates_then_quorum_recovers_and_fences_an_isolated_leader() {
+    let mut lab = Lab::new();
+    let sockets = ["a", "b", "c"].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let [a, b, c] = sockets
+        .each_ref()
+        .map(|listener| listener.local_addr().unwrap());
+    fs::write(
+        lab.dir.join("cluster.json"),
+        json!({"peers": {"a": a, "b": b, "c": c}, "lead": 0.2}).to_string(),
+    )
+    .unwrap();
+    drop(sockets);
+
+    // Start b first to distinguish arrival order from member or address order.
+    let first = lab.elected_player("b");
+    lab.wait(|| probe(b).is_some_and(|reply| reply["unavailable"] == true));
+    lab.wait(|| {
+        lab.records("b").iter().any(|event| {
+            event["event"] == "frame" && event["mode"] == "local" && event["loop"] == 1
+        })
+    });
+    assert_eq!(probe(b).unwrap()["unavailable"], true);
+    let players = [lab.elected_player("a"), lab.elected_player("c")];
+    lab.wait(|| probe(b).is_some_and(|reply| reply["config"]["start"].is_number()));
+    let original = probe(b).unwrap()["config"]["session_id"].clone();
+    assert_eq!(probe(a).unwrap()["unavailable"], true);
+    assert_eq!(probe(c).unwrap()["unavailable"], true);
+    let joined = |name, id: &Value| {
+        lab.records(name)
+            .iter()
+            .any(|event| event["event"] == "prepared" && event["config"]["session_id"] == *id)
+    };
+    lab.wait(|| joined("a", &original) && joined("b", &original) && joined("c", &original));
+    lab.stop(first);
+
+    let replacement = || {
+        [a, c].into_iter().find_map(|address| {
+            let reply = probe(address)?;
+            let id = reply["config"]["session_id"].clone();
+            (reply["config"]["start"].is_number() && id != original).then_some((address, id))
+        })
+    };
+    lab.wait(|| replacement().is_some());
+    let (leader, id) = replacement().unwrap();
+    lab.wait(|| {
+        ["a", "c"].into_iter().all(|name| {
+            lab.records(name)
+                .iter()
+                .any(|event| event["event"] == "frame" && event["session_id"] == id)
+        })
+    });
+    let restarted = lab.elected_player("b");
+    lab.wait(|| {
+        lab.records("b")
+            .iter()
+            .any(|event| event["event"] == "frame" && event["session_id"] == id)
+    });
+    assert_eq!(probe(b).unwrap()["unavailable"], true);
+    assert_eq!(probe(leader).unwrap()["config"]["session_id"], id);
+
+    lab.stop(restarted);
+    lab.stop(players[usize::from(leader == a)]);
+    lab.wait(|| probe(leader).is_some_and(|reply| reply["unavailable"] == true));
+    let survivor = if leader == a { "a" } else { "c" };
+    lab.wait(|| {
+        let events = lab.records(survivor);
+        events
+            .iter()
+            .skip_while(|event| event["session_id"] != id)
+            .any(|event| event["event"] == "frame" && event["mode"] == "local")
+    });
+    assert_eq!(probe(leader).unwrap()["unavailable"], true);
 }
 impl Drop for Lab {
     fn drop(&mut self) {

@@ -1,6 +1,7 @@
 use crate::{
     backend::{self, BackendKind, Decoder},
-    clock::{ClockEstimate, VirtualClock, monotonic},
+    clock::{ClockEstimate, VirtualClock, election_time, monotonic},
+    cluster::{self, Cluster, Route},
     protocol::{Action, Reply, Request, Session, read_message, write_message},
     telemetry::Telemetry,
     timeline::Timeline,
@@ -9,8 +10,8 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
 use serde_json::{Value, json};
 use std::{
-    io::BufReader,
-    net::{TcpStream, ToSocketAddrs},
+    io::{self, BufReader},
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -24,8 +25,14 @@ use std::{
 pub struct PlayerArgs {
     #[arg(long)]
     pub node: String,
-    #[arg(long, default_value = "127.0.0.1:9400")]
+    #[arg(long, default_value = "127.0.0.1:9400", conflicts_with = "cluster")]
     pub coordinator: String,
+    /// JSON configuration shared by the players that can host a coordinator.
+    #[arg(long, requires = "election_state")]
+    pub cluster: Option<PathBuf>,
+    /// Durable term and vote file, unique to this player.
+    #[arg(long, requires = "cluster")]
+    pub election_state: Option<PathBuf>,
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
     pub offset_ms: f64,
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
@@ -54,16 +61,69 @@ pub struct PlayerArgs {
     pub holdover_timeout: f64,
 }
 
+#[derive(Clone)]
+enum Coordinator {
+    Static(String),
+    Elected(Route),
+}
+
+impl Coordinator {
+    fn endpoint(&self) -> Result<(SocketAddr, Option<u64>)> {
+        match self {
+            Self::Static(address) => Ok((
+                address
+                    .to_socket_addrs()?
+                    .next()
+                    .context("coordinator address not found")?,
+                None,
+            )),
+            Self::Elected(route) => {
+                let (address, term) = route.endpoint()?;
+                Ok((address, Some(term)))
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Reacquire(String);
+
+impl std::fmt::Display for Reacquire {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Reacquire {}
+
+#[derive(Debug)]
+struct CoordinatorAvailable;
+
+impl std::fmt::Display for CoordinatorAvailable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("elected coordinator is reachable")
+    }
+}
+
+impl std::error::Error for CoordinatorAvailable {}
+
+#[derive(Default)]
+struct ClockSync {
+    estimate: ClockEstimate,
+    last_contact: f64,
+}
+
 fn request(
-    address: &str,
+    coordinator: &Coordinator,
+    expected_term: Option<u64>,
     request: &Request,
     clock: &VirtualClock,
-    estimate: &Mutex<ClockEstimate>,
-) -> Result<Session> {
-    let address = address
-        .to_socket_addrs()?
-        .next()
-        .context("coordinator address not found")?;
+    sync: &Mutex<ClockSync>,
+) -> Result<(Session, Option<u64>)> {
+    let (address, term) = coordinator.endpoint()?;
+    if expected_term.is_some() && term != expected_term {
+        return Err(Reacquire("elected coordinator changed; reacquire required".into()).into());
+    }
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(1))?;
     stream.set_read_timeout(Some(Duration::from_secs(1)))?;
     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
@@ -71,26 +131,31 @@ fn request(
     write_message(&mut stream, request)?;
     let value: Value = read_message(BufReader::new(stream))?;
     let after = clock.now();
+    if term.is_some() && value.get("unavailable").and_then(Value::as_bool) == Some(true) {
+        return Err(io::Error::new(io::ErrorKind::WouldBlock, "coordinator has no quorum").into());
+    }
     if let Some(error) = value.get("error") {
+        if term.is_some() && error.as_str() == Some("stale session") {
+            return Err(Reacquire("coordinator session changed; reacquire required".into()).into());
+        }
         bail!("coordinator rejected request: {error}");
     }
     let reply: Reply = serde_json::from_value(value)?;
     // A replacement coordinator may have an entirely different monotonic epoch.
     // Reject the old session before allowing its clock mapping to change.
-    if let Some(expected) = &request.session_id {
-        ensure!(
-            reply.config.session_id == *expected && request.sequence == Some(reply.config.sequence),
-            "coordinator session changed; reacquire required"
-        );
+    if let Some(expected) = &request.session_id
+        && (reply.config.session_id != *expected || request.sequence != Some(reply.config.sequence))
+    {
+        return Err(Reacquire("coordinator session changed; reacquire required".into()).into());
     }
+    let mut sync = sync.lock().unwrap();
     ensure!(
-        estimate
-            .lock()
-            .unwrap()
+        sync.estimate
             .observe(before, reply.received, reply.sent, after),
         "invalid clock sample"
     );
-    Ok(reply.config)
+    sync.last_contact = election_time();
+    Ok((reply.config, term))
 }
 
 fn retryable(error: &anyhow::Error) -> bool {
@@ -110,10 +175,32 @@ fn validate(session: &Session) -> Result<()> {
 
 pub fn run(args: PlayerArgs) -> Result<()> {
     validate_args(&args)?;
+    let cluster = args
+        .cluster
+        .as_ref()
+        .map(|config| {
+            let state = args
+                .election_state
+                .as_ref()
+                .context("election state path required")?;
+            Cluster::start(config, state, &args.node)
+        })
+        .transpose()?;
+    let coordinator = cluster.as_ref().map_or_else(
+        || Coordinator::Static(args.coordinator.clone()),
+        |cluster| Coordinator::Elected(cluster.route.clone()),
+    );
     let mut delay = 1u64;
     loop {
         let mut active_since = None;
-        let result = run_session(&args, &mut active_since);
+        let result = run_session(&args, &coordinator, &mut active_since);
+        if cluster.is_some()
+            && result
+                .as_ref()
+                .is_err_and(|e| e.is::<Reacquire>() || e.is::<CoordinatorAvailable>())
+        {
+            continue;
+        }
         if !args.continuous {
             return result;
         }
@@ -148,14 +235,19 @@ fn validate_args(args: &PlayerArgs) -> Result<()> {
     Ok(())
 }
 
-fn run_session(args: &PlayerArgs, active_since: &mut Option<f64>) -> Result<()> {
+fn run_session(
+    args: &PlayerArgs,
+    coordinator: &Coordinator,
+    active_since: &mut Option<f64>,
+) -> Result<()> {
     let clock = Arc::new(VirtualClock::new(args.offset_ms, args.drift_ppm));
     let mut backend = backend::create(args.backend, &args.media, args.decoder)?;
     let measurement = backend.measurement();
-    let estimate = Arc::new(Mutex::new(ClockEstimate::default()));
+    let sync = Arc::new(Mutex::new(ClockSync::default()));
     let deadline = monotonic() + args.startup_timeout;
     let mut session: Option<Session> = None;
-    let config = loop {
+    let mut term = None;
+    let (config, local_playback) = loop {
         ensure!(
             monotonic() < deadline,
             "startup timed out waiting for coordinator/readiness barrier"
@@ -166,65 +258,88 @@ fn run_session(args: &PlayerArgs, active_since: &mut Option<f64>) -> Result<()> 
             Action::Prepare
         };
         match request(
-            &args.coordinator,
+            coordinator,
+            term,
             &Request::new(&args.node, action, session.as_ref()),
             &clock,
-            &estimate,
+            &sync,
         ) {
-            Ok(config) => {
+            Ok((config, current_term)) => {
                 validate(&config)?;
                 if let Some(previous) = &session {
                     let mut expected = previous.clone();
                     expected.start = config.start;
                     ensure!(expected == config, "session changed during preparation");
                     if config.start.is_some() {
-                        break config;
+                        break (config, false);
                     }
                 } else {
                     // Validation and preroll must precede READY, even for late joins.
                     backend.prepare(&config, deadline)?;
                 }
+                term = current_term;
                 session = Some(config);
             }
-            Err(error) if retryable(&error) => {}
+            Err(error) if retryable(&error) => {
+                if let Coordinator::Elected(route) = coordinator {
+                    if session.is_none()
+                        && let Some(mut local) = route.local_session()
+                    {
+                        validate(&local)?;
+                        backend.prepare(&local, monotonic() + args.startup_timeout)?;
+                        local.start = Some(monotonic());
+                        break (local, true);
+                    }
+                    if term.is_some()
+                        && election_time() - sync.lock().unwrap().last_contact > cluster::HOLDOVER
+                    {
+                        return Err(Reacquire("lost coordinator during preparation".into()).into());
+                    }
+                }
+            }
             Err(error) => return Err(error),
         }
         thread::sleep(Duration::from_millis(100));
     };
     *active_since = Some(monotonic());
     let mut output = Telemetry::new(&args.output, args.log_bytes)?;
+    let mode = if local_playback { "local" } else { "shared" };
     output.record(
-        &json!({"event": "prepared", "node": args.node, "measurement": measurement, "config": config, "offset_ms": args.offset_ms, "drift_ppm": args.drift_ppm}),
+        &json!({"event": "prepared", "node": args.node, "mode": mode, "measurement": measurement, "config": config, "offset_ms": args.offset_ms, "drift_ppm": args.drift_ppm}),
     )?;
     let stop = Arc::new(AtomicBool::new(false));
-    let error = Arc::new(Mutex::new(None::<String>));
+    let error = Arc::new(Mutex::new(None::<anyhow::Error>));
     let worker = {
-        let (clock, estimate, stop, error) = (
+        let (clock, sync, stop, error) = (
             Arc::clone(&clock),
-            Arc::clone(&estimate),
+            Arc::clone(&sync),
             Arc::clone(&stop),
             Arc::clone(&error),
         );
-        let (address, node, original) =
-            (args.coordinator.clone(), args.node.clone(), config.clone());
+        let (coordinator, node, original) =
+            (coordinator.clone(), args.node.clone(), config.clone());
+        let query = if local_playback {
+            Request::new(&node, Action::Prepare, None)
+        } else {
+            Request::new(&node, Action::Poll, Some(&original))
+        };
         thread::spawn(move || {
             while !stop.load(Ordering::Relaxed) {
                 thread::sleep(Duration::from_millis(200));
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
-                match request(
-                    &address,
-                    &Request::new(&node, Action::Poll, Some(&original)),
-                    &clock,
-                    &estimate,
-                ) {
-                    Ok(updated) if updated == original => {}
+                match request(&coordinator, term, &query, &clock, &sync) {
+                    Ok((updated, _)) if !local_playback && updated == original => {}
                     Err(e) if retryable(&e) => continue, // Hold the last mapping during an outage.
                     result => {
                         *error.lock().unwrap() = Some(match result {
-                            Ok(_) => "coordinator session changed; restart required".into(),
-                            Err(e) => e.to_string(),
+                            Ok(_) if local_playback => CoordinatorAvailable.into(),
+                            Ok(_) => {
+                                Reacquire("coordinator session changed; restart required".into())
+                                    .into()
+                            }
+                            Err(e) => e,
                         });
                         break;
                     }
@@ -248,25 +363,34 @@ fn run_session(args: &PlayerArgs, active_since: &mut Option<f64>) -> Result<()> 
         let mut dropped = 0u64;
         let mut first = true;
         let mut previous = -1;
+        let holdover = if term.is_some() {
+            args.holdover_timeout.min(cluster::HOLDOVER)
+        } else {
+            args.holdover_timeout
+        };
         loop {
-            if let Some(error) = error.lock().unwrap().as_ref() {
-                bail!("{error}");
+            if let Some(error) = error.lock().unwrap().take() {
+                return Err(error);
             }
-            let (now, rtt, age, clock_error) = {
-                let estimate = estimate.lock().unwrap();
+            let (now, rtt, age, clock_error) = if local_playback {
+                (monotonic(), 0.0, 0.0, 0.0)
+            } else {
+                let sync = sync.lock().unwrap();
                 let local = clock.now();
-                let now = estimate.now(local).context("clock has not synchronized")?;
-                (
-                    now,
-                    estimate.rtt,
-                    local - estimate.last_update,
-                    now - monotonic(),
-                )
+                let now = sync
+                    .estimate
+                    .now(local)
+                    .context("clock has not synchronized")?;
+                let age = if term.is_some() {
+                    election_time() - sync.last_contact
+                } else {
+                    local - sync.estimate.last_update
+                };
+                (now, sync.estimate.rtt, age, now - monotonic())
             };
-            ensure!(
-                age <= args.holdover_timeout,
-                "clock holdover expired; reacquire required"
-            );
+            if age > holdover {
+                return Err(Reacquire("clock holdover expired; reacquire required".into()).into());
+            }
             let target = timeline.absolute_frame(now);
             if target >= count {
                 break;
@@ -291,7 +415,7 @@ fn run_session(args: &PlayerArgs, active_since: &mut Option<f64>) -> Result<()> 
             dropped += skipped;
             if !(args.summary || args.continuous) {
                 output.record(
-                &json!({"event": "frame", "node": args.node, "session_id": config.session_id,
+                    &json!({"event": "frame", "node": args.node, "mode": mode, "session_id": config.session_id,
                 "absolute_frame": target, "loop": loop_number, "frame": frame,
                 "scheduled": timeline.due(target), "oracle": oracle, "error_ms": (oracle - timeline.due(target)) * 1000.0,
                 "clock_error_ms": clock_error * 1000.0, "rtt_ms": rtt * 1000.0, "sync_age_s": age,
@@ -300,7 +424,7 @@ fn run_session(args: &PlayerArgs, active_since: &mut Option<f64>) -> Result<()> 
             }
             if oracle >= next_health {
                 if args.summary || args.continuous {
-                    output.record(&json!({"event": "health", "node": args.node,
+                    output.record(&json!({"event": "health", "node": args.node, "mode": mode,
                         "session_id": config.session_id, "absolute_frame": target,
                         "loop": loop_number, "frame": frame, "delivered": delivered,
                         "dropped": dropped, "sync_age_s": age, "rtt_ms": rtt * 1000.0,
@@ -323,7 +447,9 @@ fn run_session(args: &PlayerArgs, active_since: &mut Option<f64>) -> Result<()> 
     worker
         .join()
         .map_err(|_| anyhow::anyhow!("clock synchronization worker panicked"))?;
-    if let Err(error) = &result {
+    if let Err(error) = &result
+        && !error.is::<CoordinatorAvailable>()
+    {
         output
             .record(&json!({"event": "error", "node": args.node, "error": format!("{error:#}")}))?;
     }

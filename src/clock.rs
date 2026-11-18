@@ -3,16 +3,29 @@ use std::collections::VecDeque;
 /// Same-host monotonic epoch for interoperability with the Python lab oracle.
 /// Across machines only the estimated mapping may be used, never this epoch.
 pub fn monotonic() -> f64 {
-    let mut time = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
     // CPython uses mach_absolute_time on macOS (uptime excluding sleep), whereas
     // macOS CLOCK_MONOTONIC includes sleep. Match the lab oracle's native epoch.
     #[cfg(target_os = "macos")]
     let clock_id = libc::CLOCK_UPTIME_RAW;
     #[cfg(not(target_os = "macos"))]
     let clock_id = libc::CLOCK_MONOTONIC;
+    read_clock(clock_id)
+}
+
+// Count time spent suspended so a resumed member cannot serve an old lease.
+pub(crate) fn election_time() -> f64 {
+    #[cfg(target_os = "linux")]
+    let clock_id = libc::CLOCK_BOOTTIME;
+    #[cfg(not(target_os = "linux"))]
+    let clock_id = libc::CLOCK_MONOTONIC;
+    read_clock(clock_id)
+}
+
+fn read_clock(clock_id: libc::clockid_t) -> f64 {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     // SAFETY: time points to a valid writable timespec; no pointer is retained.
     let result = unsafe { libc::clock_gettime(clock_id, &mut time) };
     assert_eq!(result, 0, "CLOCK_MONOTONIC unavailable");

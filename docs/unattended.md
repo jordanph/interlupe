@@ -5,6 +5,10 @@ replacement coordinator and run indefinitely. Pi OS system services start it at
 boot and restart it after crashes. Physical HDMI synchronization and power-cycle
 acceptance still require separate measurements.
 
+The systemd deployment below uses a dedicated coordinator. For a deployment
+where the playback hosts elect the coordinator, see
+[elected coordinator configuration](rust.md#elected-coordinator).
+
 ## Runtime behavior
 
 - Coordinator `--duration 0` creates an indefinite session. The initial start

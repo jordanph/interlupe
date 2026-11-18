@@ -59,6 +59,11 @@ pub fn read_message<T: DeserializeOwned>(reader: impl BufRead) -> Result<T> {
     reader
         .take((MAX_MESSAGE + 1) as u64)
         .read_until(b'\n', &mut bytes)?;
+    if bytes.is_empty() {
+        return Err(
+            std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "connection closed").into(),
+        );
+    }
     ensure!(
         bytes.len() <= MAX_MESSAGE && bytes.last() == Some(&b'\n'),
         "invalid message size or missing newline"

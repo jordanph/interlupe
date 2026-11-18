@@ -50,6 +50,7 @@ Source layout:
 
 - `src/main.rs`: CLI subcommands.
 - `src/coordinator.rs`: session validation, readiness barrier, TCP server.
+- `src/cluster.rs`: player-side elections, durable votes, and coordinator routing.
 - `src/protocol.rs`: typed wire messages and bounded JSON-line I/O.
 - `src/timeline.rs`: absolute frame calculations and loop positions.
 - `src/clock.rs`: monotonic clock, injected oscillator, bounded clock estimator.
@@ -71,6 +72,64 @@ Chrony clock quality, Pi hardware decode/KMS verification, and measured
 presentation feedback. `test-sync.sh` runs Rust locally and in Docker.
 `tools/pi.sh` deploys only the standalone diagnostic tools. Rust hardware
 build/deployment uses `tools/pi-rust.sh` and the `make hardware-*` targets.
+
+## Elected coordinator
+
+Start each player with the same cluster JSON and its own persistent election
+state file. Use an address assigned to each player's host and reachable from all
+peers. The player binds its listed address and uses that TCP port for election
+messages and playback requests. Use the cluster on a trusted LAN.
+
+```json
+{
+  "peers": {
+    "player-a": "192.168.1.101:9400",
+    "player-b": "192.168.1.102:9400",
+    "player-c": "192.168.1.103:9400"
+  },
+  "fps": 30,
+  "frames": 90,
+  "duration": 0,
+  "lead": 3
+}
+```
+
+For example, run this on player A, then use the corresponding node, media, state
+and log paths for B and C. The directories must exist. Keep the election state
+and its adjacent lock file in persistent storage across player restarts.
+
+```sh
+video-sync player --node player-a --cluster cluster.json \
+  --election-state state/player-a.vote --media media/player-a.mp4 \
+  --output logs/player-a.jsonl --continuous
+```
+
+- The first player online gets a head start campaigning. Players that come
+  online close together use randomized election timeouts. A majority of the
+  configured players must be reachable to elect and retain a coordinator.
+  Three players tolerate one loss. A two-player cluster needs both for shared
+  playback.
+- The leader schedules playback once a majority has validated and prerolled
+  its media. Later players join the current frame after their own READY.
+- In a multi-player configuration, a player with no reachable coordinator
+  loops its clip locally using the configured frame rate and frame count.
+  Local playback has no shared clock or READY barrier. When a coordinator
+  becomes reachable, the player reopens its playback backend and joins the
+  shared session. Logs label these periods with `"mode": "local"` or
+  `"mode": "shared"`.
+- After a coordinator loss, the replacement creates a fresh session with a new
+  READY barrier and start time. Expect a playback gap during failover. Players
+  fall back to local looping after at most one second of shared clock
+  holdover, plus backend preparation time. Use `--continuous` for retries
+  after backend failures or completed finite sessions.
+- The playback values in the example are defaults. A positive `duration` sets
+  a finite session and `"renew": true` lets the leader schedule subsequent
+  sessions. Keep the peer list fixed while running.
+
+Elections use Raft-style pre-voting, durable terms and votes, and
+quorum-confirmed heartbeats. The coordinator stops serving when its short
+quorum lease expires. Playback state is specific to each elected coordinator.
+For a dedicated coordinator, use the standalone workflow above.
 
 ## GStreamer decoding
 

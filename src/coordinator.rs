@@ -36,6 +36,7 @@ pub struct CoordinatorArgs {
 pub struct State {
     nodes: BTreeSet<String>,
     ready: BTreeSet<String>,
+    ready_required: usize,
     config: Session,
     lead: f64,
     renew: bool,
@@ -62,6 +63,7 @@ impl State {
             "nodes must be nonempty and unique"
         );
         Ok(Self {
+            ready_required: nodes.len(),
             nodes,
             ready: BTreeSet::new(),
             lead: args.lead,
@@ -75,6 +77,11 @@ impl State {
                 start: None,
             },
         })
+    }
+
+    pub(crate) fn with_readiness_quorum(mut self) -> Self {
+        self.ready_required = self.nodes.len() / 2 + 1;
+        self
     }
 
     pub fn reply(&mut self, request: Request, received: f64) -> Result<Reply> {
@@ -105,7 +112,7 @@ impl State {
                 "media timeline mismatch"
             );
             self.ready.insert(request.node);
-            if self.ready == self.nodes && self.config.start.is_none() {
+            if self.ready.len() >= self.ready_required && self.config.start.is_none() {
                 self.config.start = Some(monotonic() + self.lead);
                 println!(
                     "{}",
