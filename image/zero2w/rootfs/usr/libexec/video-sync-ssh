@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+while [ ! -d /run/video-sync ] || [ ! -s /data/authorized_keys ]; do
+    sleep 2
+done
+sleep 2
+umask 077
+mkdir -p /data/ssh
+host_key=/data/ssh/ssh_host_ed25519_key
+if [ ! -s "$host_key" ]; then
+    rm -f "$host_key.tmp" "$host_key.tmp.pub"
+    ssh-keygen -q -t ed25519 -N '' -f "$host_key.tmp"
+    mv "$host_key.tmp" "$host_key"
+    mv "$host_key.tmp.pub" "$host_key.pub"
+fi
+exec /usr/sbin/sshd -D -e -f /etc/ssh/sshd_config.video-sync

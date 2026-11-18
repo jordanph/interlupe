@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+case "$1" in
+    start)
+        : > /run/resolv.conf
+        mount -t ext4 -o nosuid,nodev,noexec /dev/disk/by-partuuid/5653594e-03 /data
+        if [ -s /data/hosts ]; then
+            cat /etc/hosts /data/hosts > /run/hosts
+            mount -o bind /run/hosts /etc/hosts
+        fi
+        install -d -m 0755 -o player -g player /data/media
+        install -d -m 0700 -o player -g player /data/state
+        install -d -m 0750 -o player -g player /run/video-sync
+        if [ -s /data/hostname ]; then
+            hostname "$(cat /data/hostname)"
+        fi
+        ;;
+    stop)
+        # BusyBox init unmounts filesystems after stopping services.
+        ;;
+esac

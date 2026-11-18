@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+board=$(dirname "$0")
+"$board/verify-target.sh" "$TARGET_DIR"
+GENIMAGE_TMP="$BUILD_DIR/genimage-video-sync"
+empty_root=$(mktemp -d)
+trap 'rmdir "$empty_root"' EXIT
+rm -rf "$GENIMAGE_TMP"
+genimage --rootpath "$empty_root" --tmppath "$GENIMAGE_TMP" --inputpath "$BINARIES_DIR" \
+    --outputpath "$BINARIES_DIR" --config "$board/genimage.cfg"
+
+(
+    cd "$BINARIES_DIR"
+    sha256sum sdcard.img boot.vfat rootfs.ext4 data.ext4
+) > "$BINARIES_DIR/SHA256SUMS"

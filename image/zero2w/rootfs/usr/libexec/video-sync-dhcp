@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+
+while [ ! -s /data/wpa_supplicant.conf ] || [ ! -e /sys/class/net/wlan0 ]; do
+    sleep 2
+done
+exec udhcpc -f -i wlan0 -p /run/udhcpc.wlan0.pid

@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+
+# Wait for a provisioned node while leaving networking and SSH independent.
+while [ ! -d /run/video-sync ] || [ ! -s /data/node ] ||
+    [ ! -r /data/media/loop.mp4 ] ||
+    { [ ! -s /data/cluster.json ] && [ ! -s /data/coordinator ]; }; do
+    sleep 2
+done
+# Limit restart rate. Force a fresh plugin probe if the service is restarted.
+sleep 2
+node=$(cat /data/node)
+set -- player --continuous --node "$node" --backend kms --decoder v4l2h264dec \
+    --media /data/media/loop.mp4 --output /run/video-sync/health.jsonl
+if [ -s /data/cluster.json ]; then
+    set -- "$@" --cluster /data/cluster.json --election-state /data/state/election.vote
+else
+    coordinator=$(cat /data/coordinator)
+    set -- "$@" --coordinator "$coordinator"
+fi
+
+export GST_REGISTRY=/run/video-sync/gstreamer-registry.bin
+rm -f "$GST_REGISTRY"
+exec start-stop-daemon --start --chuid player --exec /usr/bin/video-sync -- "$@"

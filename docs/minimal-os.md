@@ -4,6 +4,10 @@ Status: design requirements, based on the current Rust player and physical
 `video-a` checks. Updated **3 November 2026**. This document does not change the
 Pi, build a new image, or claim that a minimal image has been validated.
 
+See the [boot image manifest](boot-image-manifest.md) for the proposed
+board-specific boot files, drivers, binaries and dependency checks against the
+current application.
+
 This document's measured baseline and detailed driver/plugin inventory are for
 the **Zero 2 W**. The application now also implements a Pi 4 H.264 path and a
 Pi 5 HEVC path; see [hardware targets and setup](hardware.md). A Pi 5 appliance
@@ -122,9 +126,10 @@ do not delete required modules simply because the application has no audio.
 | Remote maintenance | SSH key authentication, shell, rsync and stable node addresses | Keep OpenSSH + rsync initially. Dropbear is a later size option only after verifying the existing Mac workflow. |
 | Logging | Small bounded logs, error/health events and rotation or capped buffers | Full per-frame output is a test mode; production logging needs changes described below. |
 
-The player-only nodes do not need a local coordinator. Run one designated
-coordinator elsewhere on the LAN; if a Pi also hosts it, that is one additional
-process with an explicit startup/recovery policy.
+In fixed-coordinator mode, run one designated coordinator on the LAN. If a Pi
+hosts it, supervise it as an additional process. In elected-coordinator mode,
+each player can take the coordinator role within the same process. Give each
+player durable writable election state. See [elected coordinator](rust.md#elected-coordinator).
 
 For a minimal network with static IPs and an explicit coordinator address,
 neither DNS nor mDNS is essential to the application. Our current
@@ -245,12 +250,11 @@ For the current player, the actual path is:
 5. The player submits the first selected frame; HDMI scanout and the display's
    own processing occur afterward.
 
-Starting the player earlier is useful, but it does not remove these gates.
-Prevalidating media or preparing it in parallel with networking needs application
-changes. The player does not currently restore a durable session and play
-independently from a cold boot without a coordinator. A boot-time local-preview
-mode, if wanted, would be a separate feature with an explicit synchronized-mode
-handover.
+These milestones describe shared playback. Current multi-node elected mode can
+loop locally while a coordinator is unavailable, then reopen its backend to join
+the shared timeline. Measure power-to-local-picture and power-to-shared-picture
+separately. Moving the full media scan out of startup still requires an
+application change.
 
 Keep Wi-Fi/clock startup independent of Internet availability. Use an explicit
 LAN reference; configure an intentionally isolated Chrony master if required.
