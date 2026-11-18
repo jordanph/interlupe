@@ -101,6 +101,54 @@ available; they do not wait for an Internet connection. `.local` requires Avahi.
 The player estimator is still independent of Chrony readiness/uncertainty; these
 services do not add a new clock-quality synchronization guarantee.
 
+## Fullscreen HDMI on Raspberry Pi OS Lite
+
+At each playback session start, the KMS player checks the connected HDMI
+display. If one display is connected and it advertises the clip's resolution,
+the player can select that mode automatically when the framebuffer size
+differs. Playback then takes over the display using the KMS primary plane.
+With no matching mode or multiple connected displays, the player uses the
+sink's normal connector selection and scaling. If the driver declines scaling,
+the clip can still appear at native size over the console.
+
+If you need to set the HDMI mode or suppress the local login prompt even while
+playback is stopped, the following manual procedure is available. Use SSH so
+you can still administer the Pi after disabling that prompt.
+
+```sh
+grep -H . /sys/class/drm/card*-HDMI-A-*/status
+cat /sys/class/graphics/fb0/virtual_size
+cat /sys/class/drm/card0-HDMI-A-1/modes
+ffprobe -v error -select_streams v:0 -show_entries stream=width,height \
+  -of csv=p=0 ~/video-sync/media/player-a.mp4
+```
+
+Use the connected connector's sysfs path and the player's configured media
+file. For the 1280×720 fixture on HDMI-A-1, select 720p60 if the display supports
+it. This sets the HDMI refresh rate while the player keeps the clip's 30 fps
+timeline. See [Raspberry Pi's KMS HDMI guide](https://pip.raspberrypi.com/categories/685-app-notes-guides-whitepapers/documents/RP-004341-WP/Troubleshooting-KMS-HDMI-output.pdf).
+
+```sh
+sudo cp -n /boot/firmware/cmdline.txt /boot/firmware/cmdline.txt.before-video-sync
+sudoedit /boot/firmware/cmdline.txt
+```
+
+Keep the kernel command line on one line. Add
+`video=HDMI-A-1:1280x720@60 quiet logo.nologo vt.global_cursor_default=0`,
+replacing any existing mode for that connector. If the line contains both
+`console=tty1` and a serial console, remove `console=tty1` and leave the serial
+console in place.
+
+```sh
+sudo systemctl mask --now getty@tty1.service
+sudo reboot
+```
+
+After reboot, check that the player is active, the framebuffer is 1280×720,
+and the video fills the TV with no login text. To restore the original setup,
+copy the backup over `cmdline.txt`, run
+`sudo systemctl unmask getty@tty1.service`, and reboot.
+
 ## Operation and rollback
 
 ```sh

@@ -4,7 +4,30 @@ use anyhow::{Context, Result, bail, ensure};
 use gstreamer::{self as gst, prelude::*};
 use gstreamer_app::AppSrc;
 use serde_json::json;
-use std::path::Path;
+use std::{fs, path::Path};
+
+fn matching_hdmi_connector(drm: &Path, width: u32, height: u32) -> Option<i32> {
+    let mut connected = fs::read_dir(drm).ok()?.flatten().filter(|entry| {
+        entry.file_name().to_string_lossy().contains("-HDMI-A-")
+            && fs::read_to_string(entry.path().join("status"))
+                .is_ok_and(|status| status.trim() == "connected")
+    });
+    let connector = connected.next()?.path();
+    // Keep kmssink's normal connector selection when the output is ambiguous.
+    if connected.next().is_some() {
+        return None;
+    }
+    let mode = format!("{width}x{height}");
+    let modes = fs::read_to_string(connector.join("modes")).ok()?;
+    if !modes.lines().any(|candidate| candidate == mode) {
+        return None;
+    }
+    fs::read_to_string(connector.join("connector_id"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
 
 /// The application selects frames; the sink handles KMS/vblank output.
 /// Submission timestamps are not DRM page-flip or photon timestamps.
@@ -69,6 +92,29 @@ impl PlaybackBackend for GstDisplay {
     }
 
     fn prepare(&mut self, session: &Session, deadline: f64) -> Result<()> {
+        let metadata = self.decode.validate_media(session, deadline)?;
+        if self.output.has_property("force-modesetting") {
+            let target = format!("{},{}", metadata.width, metadata.height);
+            let already_sized = fs::read_to_string("/sys/class/graphics/fb0/virtual_size")
+                .is_ok_and(|size| size.trim() == target);
+            if !already_sized
+                && let Some(connector_id) = matching_hdmi_connector(
+                    Path::new("/sys/class/drm"),
+                    metadata.width,
+                    metadata.height,
+                )
+            {
+                // Scan out a display-sized frame on the primary plane. The
+                // sink restores the previous mode when the pipeline closes.
+                self.output.set_property("connector-id", connector_id);
+                self.output.set_property("force-modesetting", true);
+                eprintln!(
+                    "{}",
+                    json!({"event": "kms_matching_mode", "connector_id": connector_id,
+                           "width": metadata.width, "height": metadata.height})
+                );
+            }
+        }
         // Open the DRM device before READY, with no frames queued or displayed.
         // Live appsrc does not preroll. Only deliver() starts output.
         self.pipeline
@@ -91,7 +137,7 @@ impl PlaybackBackend for GstDisplay {
         let allowed = source_pad.peer_query_caps(None);
         ensure!(!allowed.is_empty(), "display supports no video formats");
         self.decode.set_output_caps(&allowed, source_pad)?;
-        self.decode.prepare(session, deadline)?;
+        self.decode.preroll(&metadata, deadline)?;
         self.fps = session.fps;
         let caps = self.decode.caps()?;
         ensure!(
@@ -187,6 +233,25 @@ mod tests {
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     };
+
+    #[test]
+    fn matching_mode_requires_one_connected_hdmi_with_the_clip_size() {
+        let drm = std::env::temp_dir().join(format!("video-sync-drm-{}", uuid::Uuid::new_v4()));
+        let hdmi = drm.join("card0-HDMI-A-2");
+        fs::create_dir_all(&hdmi).unwrap();
+        fs::write(hdmi.join("status"), "connected\n").unwrap();
+        fs::write(hdmi.join("modes"), "2048x1152\n1280x720\n").unwrap();
+        fs::write(hdmi.join("connector_id"), "35\n").unwrap();
+        assert_eq!(matching_hdmi_connector(&drm, 1280, 720), Some(35));
+        assert_eq!(matching_hdmi_connector(&drm, 1920, 1080), None);
+        let second = drm.join("card0-HDMI-A-1");
+        fs::create_dir(&second).unwrap();
+        fs::write(second.join("status"), "connected\n").unwrap();
+        assert_eq!(matching_hdmi_connector(&drm, 1280, 720), None);
+        fs::write(hdmi.join("status"), "disconnected\n").unwrap();
+        assert_eq!(matching_hdmi_connector(&drm, 1280, 720), None);
+        fs::remove_dir_all(drm).unwrap();
+    }
 
     fn pixels(buffer: &gst::BufferRef) -> u64 {
         let mut hash = DefaultHasher::new();

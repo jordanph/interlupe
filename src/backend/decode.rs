@@ -186,13 +186,7 @@ impl GstDecode {
         }
         self.take_next()
     }
-}
-
-impl PlaybackBackend for GstDecode {
-    fn measurement(&self) -> &'static str {
-        "decoded_frame_delivery"
-    }
-    fn prepare(&mut self, session: &Session, deadline: f64) -> Result<()> {
+    pub(super) fn validate_media(&self, session: &Session, deadline: f64) -> Result<media::Media> {
         let metadata = media::inspect(&self.path, deadline)?;
         ensure!(
             metadata.codec == self.decoder.codec(),
@@ -202,6 +196,10 @@ impl PlaybackBackend for GstDecode {
             self.decoder.codec()
         );
         metadata.matches(session)?;
+        Ok(metadata)
+    }
+
+    pub(super) fn preroll(&mut self, metadata: &media::Media, deadline: f64) -> Result<()> {
         self.frame_count = i64::from(metadata.frames);
         self.fps = metadata.fps;
         ensure!(
@@ -218,6 +216,16 @@ impl PlaybackBackend for GstDecode {
             "startup timeout during decoder preroll"
         );
         Ok(())
+    }
+}
+
+impl PlaybackBackend for GstDecode {
+    fn measurement(&self) -> &'static str {
+        "decoded_frame_delivery"
+    }
+    fn prepare(&mut self, session: &Session, deadline: f64) -> Result<()> {
+        let metadata = self.validate_media(session, deadline)?;
+        self.preroll(&metadata, deadline)
     }
     fn deliver(&mut self, absolute: i64) -> Result<()> {
         self.sample(absolute)?;
