@@ -10,7 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{self, BufReader, Write},
-    net::{SocketAddr, TcpListener, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -35,7 +35,7 @@ fn campaign_delay() -> f64 {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Config {
-    peers: BTreeMap<String, SocketAddr>,
+    peers: BTreeMap<String, String>,
     fps: u32,
     frames: u32,
     duration: f64,
@@ -84,7 +84,7 @@ struct Vote {
 #[derive(Serialize, Deserialize)]
 struct SavedVote {
     member: String,
-    peers: BTreeMap<String, SocketAddr>,
+    peers: BTreeMap<String, String>,
     vote: Vote,
 }
 
@@ -186,6 +186,7 @@ struct Rpc {
 
 #[derive(Serialize, Deserialize)]
 struct Ack {
+    node: Option<String>,
     term: u64,
     accepted: bool,
 }
@@ -201,6 +202,8 @@ struct Member {
     node: String,
     config: Config,
     signature: String,
+    local_address: SocketAddr,
+    addresses: BTreeMap<String, SocketAddr>,
     file: VoteFile,
     vote: Vote,
     promise: Option<Promise>,
@@ -272,6 +275,7 @@ impl Member {
                 }
             };
         Ok(Ack {
+            node: Some(self.node.clone()),
             term: self.vote.term,
             accepted,
         })
@@ -313,11 +317,15 @@ impl Member {
             return None;
         }
         if self.has_authority(now) {
-            return Some((self.config.peers[&self.node], self.vote.term));
+            return Some((self.local_address, self.vote.term));
         }
         self.promised(now)
             .filter(|p| p.leader && p.node != self.node && p.term == self.vote.term)
-            .map(|p| (self.config.peers[&p.node], p.term))
+            .and_then(|p| {
+                self.addresses
+                    .get(&p.node)
+                    .map(|&address| (address, p.term))
+            })
     }
 }
 
@@ -334,16 +342,20 @@ fn exchange(address: SocketAddr, rpc: &Rpc) -> Result<Ack> {
     read_message(BufReader::new(stream))
 }
 
-fn collect(peers: &[SocketAddr], rpc: &Rpc) -> (usize, u64) {
+fn collect(peers: &[(String, SocketAddr, bool)], rpc: &Rpc) -> (usize, u64) {
     thread::scope(|scope| {
         let responses: Vec<_> = peers
             .iter()
-            .map(|&address| scope.spawn(move || exchange(address, rpc)))
+            .map(|(node, address, literal)| {
+                (node, literal, scope.spawn(move || exchange(*address, rpc)))
+            })
             .collect();
         let mut votes = 1; // The local member participates in every round.
         let mut latest = 0;
-        for response in responses {
-            if let Ok(Ok(ack)) = response.join() {
+        for (node, literal, response) in responses {
+            if let Ok(Ok(ack)) = response.join()
+                && (ack.node.as_ref() == Some(node) || (*literal && ack.node.is_none()))
+            {
                 latest = latest.max(ack.term);
                 if ack.accepted {
                     votes += 1;
@@ -354,8 +366,8 @@ fn collect(peers: &[SocketAddr], rpc: &Rpc) -> (usize, u64) {
     })
 }
 
-fn tick(member: &Mutex<Member>, peers: &[SocketAddr], quorum: usize) -> Result<()> {
-    let (rpc, started) = {
+fn tick(member: &Mutex<Member>, quorum: usize) -> Result<()> {
+    let (rpc, started, peers) = {
         let mut m = member.lock().unwrap();
         let now = election_time();
         let rpc = if m.has_authority(now) {
@@ -376,9 +388,20 @@ fn tick(member: &Mutex<Member>, peers: &[SocketAddr], quorum: usize) -> Result<(
                     .context("election term exhausted")?,
             )
         };
-        (rpc, now)
+        let peers = m
+            .addresses
+            .iter()
+            .map(|(node, &address)| {
+                (
+                    node.clone(),
+                    address,
+                    m.config.peers[node].parse::<SocketAddr>().is_ok(),
+                )
+            })
+            .collect::<Vec<_>>();
+        (rpc, now, peers)
     };
-    let (votes, latest) = collect(peers, &rpc);
+    let (votes, latest) = collect(&peers, &rpc);
     if matches!(rpc.election, Election::Heartbeat) {
         let mut m = member.lock().unwrap();
         let now = election_time();
@@ -411,7 +434,7 @@ fn tick(member: &Mutex<Member>, peers: &[SocketAddr], quorum: usize) -> Result<(
         m.remember(node, rpc.term, false);
         (m.rpc(Election::Vote, rpc.term), election_time())
     };
-    let (votes, latest) = collect(peers, &rpc);
+    let (votes, latest) = collect(&peers, &rpc);
     let mut m = member.lock().unwrap();
     if m.vote.term == rpc.term && !m.failed {
         if latest > rpc.term {
@@ -499,32 +522,73 @@ pub(crate) struct Cluster {
     workers: Vec<JoinHandle<()>>,
 }
 
+fn hostname_port(address: &str) -> Result<u16> {
+    let (host, port) = address.rsplit_once(':').context("expected hostname:port")?;
+    ensure!(
+        !host.is_empty()
+            && host.trim_end_matches('.').split('.').all(|label| {
+                !label.is_empty()
+                    && label
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            }),
+        "invalid hostname"
+    );
+    let port = port.parse()?;
+    ensure!(port != 0, "port must be nonzero");
+    Ok(port)
+}
+
 impl Cluster {
     pub(crate) fn start(path: &Path, state: &Path, node: &str) -> Result<Self> {
-        let config: Config = serde_json::from_reader(File::open(path)?)
+        let mut config: Config = serde_json::from_reader(File::open(path)?)
             .with_context(|| format!("read cluster config {}", path.display()))?;
-        let address = *config
+        for address in config.peers.values_mut() {
+            if let Ok(literal) = address.parse::<SocketAddr>() {
+                ensure!(
+                    literal.port() != 0 && !literal.ip().is_unspecified(),
+                    "invalid peer address {address}"
+                );
+                *address = literal.to_string();
+            } else {
+                hostname_port(address)
+                    .with_context(|| format!("invalid peer address {address}"))?;
+                *address = address.to_ascii_lowercase();
+            }
+        }
+        ensure!(
+            config.peers.len() <= 16
+                && config.peers.values().collect::<BTreeSet<_>>().len() == config.peers.len(),
+            "cluster requires at most 16 unique peer addresses"
+        );
+        let local = config
             .peers
             .get(node)
             .context("node is missing from cluster peers")?;
-        ensure!(
-            config.peers.len() <= 16
-                && config.peers.values().collect::<BTreeSet<_>>().len() == config.peers.len()
-                && config
-                    .peers
-                    .values()
-                    .all(|addr| addr.port() != 0 && !addr.ip().is_unspecified()),
-            "cluster requires at most 16 unique, concrete peer addresses with nonzero ports"
-        );
+        let (address, local_address) = if let Ok(literal) = local.parse::<SocketAddr>() {
+            (literal, literal)
+        } else {
+            let port = hostname_port(local)?;
+            (
+                (Ipv4Addr::UNSPECIFIED, port).into(),
+                (Ipv4Addr::LOCALHOST, port).into(),
+            )
+        };
         config.coordinator()?;
         let signature = serde_json::to_string(&config)?;
         let quorum = config.quorum();
-        let peers: Vec<_> = config
-            .peers
-            .values()
-            .copied()
-            .filter(|peer| *peer != address)
-            .collect();
+        let mut addresses = BTreeMap::new();
+        let mut hostnames = Vec::new();
+        for (peer, target) in &config.peers {
+            if peer == node {
+                continue;
+            }
+            if let Ok(literal) = target.parse::<SocketAddr>() {
+                addresses.insert(peer.clone(), literal);
+            } else {
+                hostnames.push((peer.clone(), target.clone()));
+            }
+        }
         let listener =
             TcpListener::bind(address).with_context(|| format!("listen on {address}"))?;
         listener.set_nonblocking(true)?;
@@ -535,6 +599,8 @@ impl Cluster {
             node: node.into(),
             config,
             signature,
+            local_address,
+            addresses,
             file,
             vote,
             promise: None,
@@ -544,6 +610,31 @@ impl Cluster {
             failed: false,
         }));
         let stop = Arc::new(AtomicBool::new(false));
+        // DNS/mDNS can block while an offline peer is unreachable. Keep lookups
+        // outside the election and playback workers, including at startup.
+        for (peer, target) in hostnames {
+            let member = Arc::downgrade(&member);
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let address = target
+                        .to_socket_addrs()
+                        .ok()
+                        .and_then(|mut addresses| addresses.find(SocketAddr::is_ipv4));
+                    if let Some(member) = member.upgrade() {
+                        let mut member = member.lock().unwrap();
+                        if let Some(address) = address {
+                            member.addresses.insert(peer.clone(), address);
+                        } else {
+                            member.addresses.remove(&peer);
+                        }
+                    } else {
+                        break;
+                    }
+                    thread::sleep(Duration::from_secs(1));
+                }
+            });
+        }
         let serve = {
             let member = Arc::clone(&member);
             let stop = Arc::clone(&stop);
@@ -554,7 +645,7 @@ impl Cluster {
             let stop = Arc::clone(&stop);
             thread::spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
-                    if let Err(error) = tick(&member, &peers, quorum) {
+                    if let Err(error) = tick(&member, quorum) {
                         eprintln!("election: {error:#}");
                         let mut m = member.lock().unwrap();
                         m.failed = true;

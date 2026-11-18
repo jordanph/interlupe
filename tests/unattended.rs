@@ -124,7 +124,12 @@ fn first_online_coordinates_then_quorum_recovers_and_fences_an_isolated_leader()
         .map(|listener| listener.local_addr().unwrap());
     fs::write(
         lab.dir.join("cluster.json"),
-        json!({"peers": {"a": a, "b": b, "c": c}, "lead": 0.2}).to_string(),
+        json!({"peers": {
+            "a": format!("localhost:{}", a.port()),
+            "b": format!("localhost:{}", b.port()),
+            "c": c
+        }, "lead": 0.2})
+        .to_string(),
     )
     .unwrap();
     drop(sockets);
@@ -188,6 +193,29 @@ fn first_online_coordinates_then_quorum_recovers_and_fences_an_isolated_leader()
             .any(|event| event["event"] == "frame" && event["mode"] == "local")
     });
     assert_eq!(probe(leader).unwrap()["unavailable"], true);
+}
+
+#[test]
+fn unresolved_hostnames_allow_solo_playback() {
+    let mut lab = Lab::new();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = socket.local_addr().unwrap().port();
+    fs::write(
+        lab.dir.join("cluster.json"),
+        json!({"peers": {
+            "a": format!("self.invalid:{port}"),
+            "b": format!("offline.invalid:{port}")
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    drop(socket);
+    lab.elected_player("a");
+    lab.wait(|| {
+        lab.records("a")
+            .iter()
+            .any(|event| event["event"] == "frame" && event["mode"] == "local")
+    });
 }
 impl Drop for Lab {
     fn drop(&mut self) {

@@ -76,16 +76,18 @@ build/deployment uses `tools/pi-rust.sh` and the `make hardware-*` targets.
 ## Elected coordinator
 
 Start each player with the same cluster JSON and its own persistent election
-state file. Use an address assigned to each player's host and reachable from all
-peers. The player binds its listed address and uses that TCP port for election
-messages and playback requests. Use the cluster on a trusted LAN.
+state file. Use a numeric IP address or a hostname with a TCP port for each
+player. Hostnames use IPv4 resolution and may be unavailable at boot. The
+player retries peer resolution in the background and listens on all IPv4
+interfaces when its own entry is a hostname. A numeric entry binds to the listed
+address. Use the cluster on a trusted LAN.
 
 ```json
 {
   "peers": {
-    "player-a": "192.168.1.101:9400",
-    "player-b": "192.168.1.102:9400",
-    "player-c": "192.168.1.103:9400"
+    "player-a": "video-a.local:9401",
+    "player-b": "video-b.local:9401",
+    "player-c": "video-c.local:9401"
   },
   "fps": 30,
   "frames": 90,
