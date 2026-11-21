@@ -36,6 +36,8 @@ KMS. A headless boot continues when the framebuffer is unavailable.
 
 ## Provision a spare SD card
 
+The [macOS installer](../installer/README.md) can populate this image before writing a card. Select the exported `sdcard.img` with its accompanying `sdcard.img.provisioning.sha256` file. To provision from Linux, use the manual process below.
+
 Write `sdcard.img` as a custom image to a **spare** microSD card.
 On a Linux machine, mount the third partition (label `video-data`).
 The paths below are relative to that partition. The same paths appear
@@ -48,7 +50,7 @@ under `/data` at runtime.
 | `cluster.json` or `coordinator` | An elected-cluster configuration, or one line such as `192.0.2.10:9400` using your external coordinator's actual address. The cluster file takes precedence. |
 | `wpa_supplicant.conf` | Your Wi-Fi country, SSID and credentials. Set permissions to `0600` and ownership to root. Omit this file for a standalone no-network playback test. |
 | `authorized_keys` | Optional OpenSSH public keys, one per line. With this file present, the first boot creates a persistent host key and starts key-only SSH as `player`. |
-| `hostname` and `hosts` | Optional local hostname and additional IPv4 hosts file entries. The image uses DHCP and LAN DNS. Use fixed DHCP leases and hosts entries if the LAN has no DNS for the player names. |
+| `hostname` and `hosts` | Optional local hostname and additional IPv4 hosts file entries. The image uses DHCP and resolves `.local` names over mDNS on Wi-Fi. Use fixed DHCP leases and hosts entries if you need static addressing. |
 
 For a single-board test without a separate coordinator, use this
 `cluster.json`, put `player-a` in `node`, and connect HDMI before boot.

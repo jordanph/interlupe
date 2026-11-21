@@ -1,0 +1,220 @@
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::{Context, Result, ensure};
+use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
+
+const SECTOR: u64 = 512;
+const DATA_ENTRY: usize = 446 + 2 * 16;
+const MIB: u64 = 1024 * 1024;
+
+pub struct Base {
+    file: File,
+    mbr: [u8; SECTOR as usize],
+    data_start: u64,
+}
+
+impl Base {
+    pub fn open(path: &Path) -> Result<Self> {
+        ensure!(path.is_file(), "select a regular base image file");
+        let mut checksum = path.as_os_str().to_os_string();
+        checksum.push(".provisioning.sha256");
+        let checksum = fs::read_to_string(checksum).context(
+            "keep the .provisioning.sha256 file beside the base image from make boot-image",
+        )?;
+        let mut file = File::open(path)?;
+        ensure!(
+            sha256(&file)? == checksum.trim(),
+            "the base image does not match its provisioning checksum"
+        );
+        file.rewind()?;
+        let mut mbr = [0; SECTOR as usize];
+        file.read_exact(&mut mbr)?;
+        ensure!(
+            mbr[440..444] == 0x5653594e_u32.to_le_bytes()
+                && mbr[510..] == [0x55, 0xaa]
+                && mbr[450] == 0x0c
+                && mbr[466] == 0x83
+                && mbr[482] == 0x83
+                && mbr[494..510] == [0; 16],
+            "expected the Zero 2 W image with FAT boot, ext4 system, and ext4 data partitions"
+        );
+        let mut end = 1;
+        for entry in mbr[446..494].as_chunks::<16>().0 {
+            let start = u64::from(u32::from_le_bytes(entry[8..12].try_into()?));
+            let count = u64::from(u32::from_le_bytes(entry[12..16].try_into()?));
+            ensure!(
+                start >= end && count > 0,
+                "invalid base image partition layout"
+            );
+            end = start + count;
+        }
+        ensure!(
+            end * SECTOR <= file.metadata()?.len(),
+            "truncated base image"
+        );
+        let data_start = u64::from(u32::from_le_bytes(
+            mbr[DATA_ENTRY + 8..DATA_ENTRY + 12].try_into()?,
+        ));
+        Ok(Self {
+            file,
+            mbr,
+            data_start,
+        })
+    }
+
+    pub fn write(&mut self, data: &File, path: &Path) -> Result<u64> {
+        let data_size = data.metadata()?.len();
+        ensure!(data_size.is_multiple_of(SECTOR), "unaligned data partition");
+        let sectors = data_size / SECTOR;
+        ensure!(
+            self.data_start + sectors <= u64::from(u32::MAX),
+            "video exceeds the SD image format's capacity"
+        );
+        let mut mbr = self.mbr;
+        mbr[DATA_ENTRY + 12..DATA_ENTRY + 16]
+            .copy_from_slice(&u32::try_from(sectors)?.to_le_bytes());
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?;
+        output.write_all(&mbr)?;
+        self.file.seek(SeekFrom::Start(SECTOR))?;
+        let boot_and_system = (self.data_start - 1) * SECTOR;
+        ensure!(
+            io::copy(&mut (&self.file).take(boot_and_system), &mut output)? == boot_and_system,
+            "the base image changed during export"
+        );
+        ensure!(
+            io::copy(&mut data.take(data_size), &mut output)? == data_size,
+            "the data partition changed during export"
+        );
+        output.sync_all()?;
+        Ok(self.data_start * SECTOR + data_size)
+    }
+}
+
+pub struct Ext4 {
+    mke2fs: PathBuf,
+    debugfs: PathBuf,
+    e2fsck: PathBuf,
+}
+
+impl Ext4 {
+    pub fn find() -> Result<Self> {
+        let install = "brew install e2fsprogs";
+        Ok(Self {
+            mke2fs: find_tool("mke2fs", install)?,
+            debugfs: find_tool("debugfs", install)?,
+            e2fsck: find_tool("e2fsck", install)?,
+        })
+    }
+
+    pub fn format(
+        &self,
+        content: &Path,
+        video_size: u64,
+        workspace: &Path,
+    ) -> Result<NamedTempFile> {
+        // Allow for the ext4 journal, metadata and a little writable state on the Pi.
+        let size = (video_size + video_size / 20 + 64 * MIB)
+            .div_ceil(MIB)
+            .max(512)
+            * MIB;
+        ensure!(
+            size / SECTOR <= u64::from(u32::MAX) - 1024 * 1024,
+            "video is too large"
+        );
+        let data = NamedTempFile::new_in(workspace)?;
+        data.as_file().set_len(size)?;
+        run(Command::new(&self.mke2fs)
+            .args([
+                "-q",
+                "-F",
+                "-t",
+                "ext4",
+                "-b",
+                "4096",
+                "-m",
+                "0",
+                "-L",
+                "video-data",
+            ])
+            .args(["-E", "root_owner=0:0", "-O", "^orphan_file"])
+            .arg("-d")
+            .arg(content)
+            .arg(data.path()))?;
+        if content.join("wpa_supplicant.conf").exists() {
+            // mke2fs copies uid/gid from the Mac. The Wi-Fi credential belongs to root on the Pi.
+            let mut commands = NamedTempFile::new_in(workspace)?;
+            writeln!(commands, "set_inode_field /wpa_supplicant.conf uid 0")?;
+            writeln!(commands, "set_inode_field /wpa_supplicant.conf gid 0")?;
+            let response = run(Command::new(&self.debugfs)
+                .args(["-w", "-f"])
+                .arg(commands.path())
+                .arg(data.path()))?;
+            ensure!(
+                response
+                    .stderr
+                    .split(|byte| *byte == b'\n')
+                    .filter(|line| !line.is_empty())
+                    .count()
+                    <= 1,
+                "could not set Wi-Fi configuration ownership"
+            );
+        }
+        run(Command::new(&self.e2fsck)
+            .args(["-f", "-n"])
+            .arg(data.path()))?;
+        Ok(data)
+    }
+}
+
+fn run(command: &mut Command) -> Result<std::process::Output> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    let output = command.output().with_context(|| format!("run {name}"))?;
+    ensure!(
+        output.status.success(),
+        "{name} failed: {} {}",
+        String::from_utf8_lossy(&output.stderr).trim(),
+        String::from_utf8_lossy(&output.stdout).trim()
+    );
+    Ok(output)
+}
+
+pub fn find_tool(name: &str, install: &str) -> Result<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let homebrew = [
+        "/opt/homebrew/bin",
+        "/opt/homebrew/opt/e2fsprogs/sbin",
+        "/usr/local/bin",
+        "/usr/local/opt/e2fsprogs/sbin",
+    ];
+    std::env::split_paths(&path)
+        .chain(homebrew.into_iter().map(PathBuf::from))
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
+        .with_context(|| format!("{name} is required. Install it with `{install}`."))
+}
+
+pub fn sha256(file: &File) -> Result<String> {
+    let mut input = BufReader::with_capacity(MIB as usize, file);
+    let mut digest = Sha256::new();
+    loop {
+        let bytes = input.fill_buf()?;
+        if bytes.is_empty() {
+            break;
+        }
+        digest.update(bytes);
+        let len = bytes.len();
+        input.consume(len);
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}

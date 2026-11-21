@@ -14,3 +14,5 @@ genimage --rootpath "$empty_root" --tmppath "$GENIMAGE_TMP" --inputpath "$BINARI
     cd "$BINARIES_DIR"
     sha256sum sdcard.img boot.vfat rootfs.ext4 data.ext4
 ) > "$BINARIES_DIR/SHA256SUMS"
+awk '$2 == "sdcard.img" { print $1 }' "$BINARIES_DIR/SHA256SUMS" \
+    > "$BINARIES_DIR/sdcard.img.provisioning.sha256"

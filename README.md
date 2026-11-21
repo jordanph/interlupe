@@ -8,7 +8,7 @@ Rust application: see [docs/rust.md](docs/rust.md). Run `make test` and `./test-
 
 Physical Pi development: see [docs/hardware.md](docs/hardware.md). Run `make hardware-build`, `make hardware-deploy HOST=user@video-a.local`, then `make hardware-test HOST=user@video-a.local` to verify the Rust hardware decoder on a real Pi. Use `make hardware-display HOST=user@video-a.local` for Rust DRM/KMS HDMI playback.
 
-Build the experimental Zero 2 W appliance with `make boot-image`. See the [image build and provisioning guide](image/README.md) and the [minimal OS requirements](docs/minimal-os.md).
+Build the experimental Zero 2 W appliance with `make boot-image`. See the [image build and provisioning guide](image/README.md) and the [minimal OS requirements](docs/minimal-os.md). The [macOS SD card installer](installer/README.md) prepares per-player images and assigns unique `.local` network names.
 
 Development tools and Pi diagnostics: see [docs/development.md](docs/development.md). The coordinator and player are Rust; Python is retained only for development utilities and standalone hardware probes. `make pi` runs a single-device diagnostic in official Pi OS Lite 32-bit userspace.
 

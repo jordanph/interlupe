@@ -1,6 +1,18 @@
 __pycache__/
 *.py[cod]
+.DS_Store
 artifacts/*
 !artifacts/.gitkeep
 media/*.mp4
 /target/
+
+# Generated dependencies, schemas, and macOS bundles
+/installer/node_modules/
+/installer/src-tauri/target/
+/installer/src-tauri/gen/
+
+# SD images and installer exports, including interrupted exports
+*.img
+*.img.provisioning.sha256
+video-sync-????????????/
+.video-sync-*/

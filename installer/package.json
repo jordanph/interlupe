@@ -1,0 +1,6 @@
+{
+  "name": "video-sync-installer",
+  "private": true,
+  "scripts": { "tauri": "tauri" },
+  "devDependencies": { "@tauri-apps/cli": "^2.0.0" }
+}

@@ -27,6 +27,18 @@ struct Probe {
     streams: Vec<Stream>,
     #[serde(default)]
     frames: Vec<Frame>,
+    format: Option<Format>,
+}
+
+#[derive(Deserialize)]
+struct Format {
+    format_name: String,
+    tags: Option<FormatTags>,
+}
+
+#[derive(Deserialize)]
+struct FormatTags {
+    major_brand: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -37,6 +49,7 @@ struct Stream {
     avg_frame_rate: String,
     r_frame_rate: String,
     nb_frames: Option<String>,
+    pix_fmt: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -90,6 +103,10 @@ impl Stream {
 
 pub fn parse_probe(bytes: &[u8]) -> Result<Media> {
     let probe: Probe = serde_json::from_slice(bytes).context("invalid ffprobe output")?;
+    validate_frames(&probe)
+}
+
+fn validate_frames(probe: &Probe) -> Result<Media> {
     let stream = probe.stream()?;
     let first = probe.frames.first().context("expected video frames")?;
     ensure!(first.key_frame == 1, "first frame must be a keyframe");
@@ -154,8 +171,10 @@ impl Media {
 /// Fully validate media before deploying or replacing it.
 pub fn inspect(path: &Path, deadline: f64) -> Result<Media> {
     parse_probe(&probe(
+        Path::new("ffprobe"),
         path,
         deadline,
+        false,
         &[
             "-show_frames",
             "-show_entries",
@@ -164,12 +183,52 @@ pub fn inspect(path: &Path, deadline: f64) -> Result<Media> {
     )?)
 }
 
+/// Validate a clip against the Zero 2 W appliance's supported installation profile.
+pub fn inspect_zero2w(ffprobe: &Path, path: &Path, deadline: f64) -> Result<Media> {
+    let data = probe(
+        ffprobe,
+        path,
+        deadline,
+        true,
+        &[
+            "-show_frames",
+            "-show_format",
+            "-show_entries",
+            "format=format_name:format_tags=major_brand:stream=codec_name,width,height,avg_frame_rate,r_frame_rate,pix_fmt:frame=best_effort_timestamp_time,key_frame,pict_type",
+        ],
+    )?;
+    let probe: Probe = serde_json::from_slice(&data).context("invalid ffprobe output")?;
+    ensure!(
+        probe.format.as_ref().is_some_and(|format| {
+            format.format_name.split(',').any(|name| name == "mp4")
+                && format
+                    .tags
+                    .as_ref()
+                    .and_then(|tags| tags.major_brand.as_deref())
+                    .is_some_and(|brand| brand != "qt  ")
+        }),
+        "select an MP4 video"
+    );
+    let stream = probe.stream()?;
+    ensure!(
+        stream.codec_name == "h264" && stream.pix_fmt.as_deref() == Some("yuv420p"),
+        "Zero 2 W requires 8-bit 4:2:0 H.264"
+    );
+    ensure!(
+        stream.width <= 1920 && stream.height <= 1080,
+        "Zero 2 W videos must fit within 1920 × 1080"
+    );
+    validate_frames(&probe)
+}
+
 /// Get the dimensions and timing metadata without a frame-by-frame scan.
 pub fn read_stream(path: &Path, deadline: f64, session_frames: u32) -> Result<Media> {
     parse_stream_probe(
         &probe(
+            Path::new("ffprobe"),
             path,
             deadline,
+            false,
             &[
                 "-show_entries",
                 "stream=codec_name,width,height,avg_frame_rate,r_frame_rate,nb_frames",
@@ -180,9 +239,15 @@ pub fn read_stream(path: &Path, deadline: f64, session_frames: u32) -> Result<Me
 }
 
 /// Bound both probe time and captured output. A killed probe is always reaped.
-fn probe(path: &Path, deadline: f64, options: &[&str]) -> Result<Vec<u8>> {
+fn probe(
+    ffprobe: &Path,
+    path: &Path,
+    deadline: f64,
+    reject_frame_errors: bool,
+    options: &[&str],
+) -> Result<Vec<u8>> {
     ensure!(monotonic() < deadline, "media validation startup timeout");
-    let mut child = Command::new("ffprobe")
+    let mut child = Command::new(ffprobe)
         .args(["-v", "error", "-select_streams", "v:0", "-show_streams"])
         .args(options)
         .args(["-of", "json", "-i"])
@@ -229,7 +294,7 @@ fn probe(path: &Path, deadline: f64, options: &[&str]) -> Result<Vec<u8>> {
         "ffprobe output limit exceeded"
     );
     ensure!(
-        status?.success(),
+        status?.success() && (!reject_frame_errors || errors.is_empty()),
         "ffprobe failed: {}",
         String::from_utf8_lossy(&errors)
     );

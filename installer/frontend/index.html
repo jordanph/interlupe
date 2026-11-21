@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Video Sync Installer</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./setup.js"></script>
+</head>
+<body>
+  <header class="titlebar">
+    <div class="mark" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div>
+      <h1>Video Sync Installer</h1>
+      <p>Prepare SD cards for Raspberry Pi Zero 2 W</p>
+    </div>
+  </header>
+  <main>
+    <form id="setup">
+      <fieldset id="configuration">
+        <section aria-labelledby="players-heading">
+          <div class="section-heading">
+            <div>
+              <h2 id="players-heading">Players and videos</h2>
+              <p>Use aligned H.264 MP4s at 30 fps with the same number of frames.</p>
+            </div>
+            <label class="count">Pi count <input id="count" type="number" min="1" max="16" value="2" required></label>
+          </div>
+          <div id="players"></div>
+        </section>
+        <section aria-labelledby="network-heading">
+          <div class="section-heading">
+            <div>
+              <h2 id="network-heading">Wi-Fi network</h2>
+              <p>All players use the same 2.4 GHz WPA2 Personal network. They find each other using unique <code>.local</code> names.</p>
+            </div>
+            <label id="standalone" hidden><input type="checkbox" id="offline"> Play offline</label>
+          </div>
+          <div id="wifi">
+            <div class="wifi-fields">
+              <label>Network name <input id="ssid" type="text" placeholder="Wi-Fi SSID" autocomplete="off" required></label>
+              <label>Password <input id="password" type="password" autocomplete="off" required></label>
+              <label>Country <input id="country" type="text" placeholder="e.g. AU" minlength="2" maxlength="2" pattern="[A-Za-z]{2}" required></label>
+            </div>
+            <label class="hidden-network"><input id="hidden-network" type="checkbox"> Hidden network</label>
+          </div>
+        </section>
+        <section aria-labelledby="files-heading">
+          <div class="section-heading">
+            <div>
+              <h2 id="files-heading">Image files</h2>
+              <p>Choose the Buildroot base image and a folder for the finished SD card images.</p>
+            </div>
+          </div>
+          <div class="file-row">
+            <div><strong>Zero 2 W base image</strong><span id="base-selection" class="file">No image selected</span></div>
+            <button type="button" id="base-picker" class="secondary">Choose image…</button>
+          </div>
+          <div class="file-row">
+            <div><strong>Export folder</strong><span id="folder-selection" class="file">No folder selected</span></div>
+            <button type="button" id="folder-picker" class="secondary">Choose folder…</button>
+          </div>
+        </section>
+      </fieldset>
+      <section id="results" hidden aria-labelledby="results-heading">
+        <h2 id="results-heading">Images ready</h2>
+        <p id="result-folder"></p>
+        <ul id="images"></ul>
+        <p>Flash each image to a separate card. The exported images contain the Wi-Fi access key.</p>
+      </section>
+      <footer>
+        <p id="status" role="status" aria-live="polite">Select a video for each Pi to check its timing.</p>
+        <button id="export" type="submit" class="primary">Create 2 images</button>
+      </footer>
+    </form>
+  </main>
+  <template id="player-row">
+    <div class="player">
+      <label>Player name <input class="name" type="text" maxlength="50" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" required></label>
+      <div class="clip">
+        <strong class="clip-name">No video selected</strong>
+        <span class="clip-status" aria-live="polite"></span>
+      </div>
+      <button class="video-picker secondary" type="button">Choose video…</button>
+    </div>
+  </template>
+</body>
+</html>
