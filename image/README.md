@@ -29,6 +29,11 @@ still carries much of the board defconfig's driver set. The first
 build keeps `gst-inspect-1.0` and `gst-launch-1.0` for diagnosis.
 It includes no separate wall-clock daemon.
 
+The startup image appears on HDMI once Linux has initialized VC4. The
+init script draws the bundled 480×270 PPM on the framebuffer before
+the player starts. It exits after drawing so the player can take over
+KMS. A headless boot continues when the framebuffer is unavailable.
+
 ## Provision a spare SD card
 
 Write `sdcard.img` as a custom image to a **spare** microSD card.
@@ -74,9 +79,11 @@ ssh player@NODE_IP 'gst-inspect-1.0 v4l2h264dec && gst-inspect-1.0 kmssink'
 ssh player@NODE_IP 'cat /run/video-sync/health.jsonl'
 ```
 
-Look for correct fullscreen video through several loops. Power-cycle
-with the card provisioned and confirm that playback returns. For a
-multi-node setup also exercise Wi-Fi loss, solo playback and shared
+Look for the Video Sync splash followed by fullscreen video through
+several loops. Power-cycle with the card provisioned and check when
+the splash appears, whether HDMI blanks during the transition, and
+whether playback returns. For a multi-node setup also exercise Wi-Fi
+loss, solo playback and shared
 rejoin. Serial boot logs are available at 115200 baud if SSH is absent.
 See the [image analysis](../docs/boot-image-manifest.md) for the dependency
 inventory and physical measurement plan.

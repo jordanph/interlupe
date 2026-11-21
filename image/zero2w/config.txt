@@ -3,6 +3,7 @@ kernel=zImage
 start_file=start.elf
 fixup_file=fixup.dat
 disable_overscan=1
+disable_splash=1
 enable_uart=1
 auto_initramfs=0
 gpu_mem=76

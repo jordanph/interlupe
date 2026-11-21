@@ -4,6 +4,8 @@ set -eu
 target=$1
 for path in \
     /bin/busybox /lib/ld-linux-armhf.so.3 /usr/bin/video-sync /usr/bin/ffprobe \
+    /usr/sbin/fbset /sbin/fbsplash /etc/init.d/S12boot-splash \
+    /usr/share/video-sync/boot-splash.ppm.gz \
     /usr/sbin/wpa_supplicant /usr/sbin/sshd /usr/bin/rsync /usr/bin/ssh-keygen \
     /lib/firmware/regulatory.db /lib/firmware/regulatory.db.p7s \
     /lib/firmware/brcm/brcmfmac43430-sdio.raspberrypi,model-zero-2-w.bin \
