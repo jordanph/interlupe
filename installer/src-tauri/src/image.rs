@@ -7,12 +7,45 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 const SECTOR: u64 = 512;
 const DATA_ENTRY: usize = 446 + 2 * 16;
 const MIB: u64 = 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Board {
+    Zero2w,
+    Pi4,
+}
+
+impl Board {
+    const ALL: [Self; 2] = [Self::Zero2w, Self::Pi4];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Zero2w => "Raspberry Pi Zero 2 W",
+            Self::Pi4 => "Raspberry Pi 4 Model B",
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Zero2w => "zero2w",
+            Self::Pi4 => "pi4",
+        }
+    }
+
+    pub fn disk_signature(self) -> u32 {
+        match self {
+            Self::Zero2w => 0x5653594e,
+            Self::Pi4 => 0x56535034,
+        }
+    }
+}
 
 pub struct Base {
     file: File,
@@ -21,7 +54,7 @@ pub struct Base {
 }
 
 impl Base {
-    pub fn open(path: &Path) -> Result<Self> {
+    pub fn open(path: &Path, board: Board) -> Result<Self> {
         ensure!(path.is_file(), "select a regular base image file");
         let mut checksum = path.as_os_str().to_os_string();
         checksum.push(".provisioning.sha256");
@@ -37,13 +70,23 @@ impl Base {
         let mut mbr = [0; SECTOR as usize];
         file.read_exact(&mut mbr)?;
         ensure!(
-            mbr[440..444] == 0x5653594e_u32.to_le_bytes()
-                && mbr[510..] == [0x55, 0xaa]
+            mbr[510..] == [0x55, 0xaa]
                 && mbr[450] == 0x0c
                 && mbr[466] == 0x83
                 && mbr[482] == 0x83
                 && mbr[494..510] == [0; 16],
-            "expected the Zero 2 W image with FAT boot, ext4 system, and ext4 data partitions"
+            "expected a base image with FAT boot, ext4 system, and ext4 data partitions"
+        );
+        let signature = u32::from_le_bytes(mbr[440..444].try_into()?);
+        let actual = Board::ALL
+            .into_iter()
+            .find(|candidate| candidate.disk_signature() == signature)
+            .context("the base image was not built for a supported Raspberry Pi")?;
+        ensure!(
+            actual == board,
+            "selected the {} base for {} players",
+            actual.label(),
+            board.label()
         );
         let mut end = 1;
         for entry in mbr[446..494].as_chunks::<16>().0 {

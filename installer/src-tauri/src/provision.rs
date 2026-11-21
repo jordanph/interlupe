@@ -13,12 +13,12 @@ use sha1::Sha1;
 use uuid::Uuid;
 use video_sync::{clock::monotonic, media};
 
-use crate::image::{self, Base, Ext4};
+use crate::image::{self, Base, Board, Ext4};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportRequest {
-    base_image: PathBuf,
+    base_images: BTreeMap<Board, PathBuf>,
     destination: PathBuf,
     players: Vec<Player>,
     wifi: Option<Wifi>,
@@ -27,6 +27,7 @@ pub struct ExportRequest {
 #[derive(Deserialize)]
 struct Player {
     name: String,
+    board: Board,
     video: PathBuf,
 }
 
@@ -57,6 +58,7 @@ pub struct ExportResult {
 #[derive(Serialize)]
 struct ExportedImage {
     name: String,
+    board: Board,
     hostname: String,
     filename: String,
     bytes: u64,
@@ -160,8 +162,18 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
     ensure!(request.destination.is_dir(), "choose an export folder");
     let ffprobe = image::find_tool("ffprobe", "brew install ffmpeg")?;
     let ext4 = Ext4::find()?;
-    progress("Checking the Zero 2 W base image…".into());
-    let mut base = Base::open(&request.base_image)?;
+    let boards: BTreeSet<_> = request.players.iter().map(|player| player.board).collect();
+    let mut bases = BTreeMap::new();
+    for board in boards {
+        let path = request
+            .base_images
+            .get(&board)
+            .with_context(|| format!("choose a base image for {}", board.label()))?;
+        progress(format!("Checking the {} base image…", board.label()));
+        let base = Base::open(path, board)
+            .with_context(|| format!("check {} base image", board.label()))?;
+        bases.insert(board, base);
+    }
 
     let id = Uuid::new_v4().simple().to_string();
     let suffix = &id[..12];
@@ -231,13 +243,16 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
         let data = ext4
             .format(&content, video_size, workspace.path())
             .with_context(|| format!("build the data partition for {}", player.name))?;
-        let filename = format!("{hostname}.img");
+        let filename = format!("{hostname}-{}.img", player.board.slug());
         let path = staging.path().join(&filename);
-        let bytes = base
+        let bytes = bases
+            .get_mut(&player.board)
+            .context("missing verified base image")?
             .write(data.as_file(), &path)
             .with_context(|| format!("assemble the SD image for {}", player.name))?;
         images.push(ExportedImage {
             name: player.name.clone(),
+            board: player.board,
             hostname: format!("{hostname}.local"),
             filename,
             bytes,
@@ -304,20 +319,48 @@ mod tests {
     #[test]
     #[ignore = "requires generated media, an installer base, ffprobe, and e2fsprogs"]
     fn exports_and_inspects_two_bootable_images() -> Result<()> {
-        let test_base = std::env::var_os("VIDEO_SYNC_TEST_BASE")
-            .context("set VIDEO_SYNC_TEST_BASE to the rebuilt sdcard.img")?;
+        let zero = fixture_base("VIDEO_SYNC_TEST_BASE")?;
+        verify_exports(BTreeMap::from([(Board::Zero2w, zero)]), [Board::Zero2w; 2])
+    }
+
+    #[test]
+    #[ignore = "requires both Buildroot bases, generated media, ffprobe, and e2fsprogs"]
+    fn exports_a_mixed_board_cluster() -> Result<()> {
+        let zero = fixture_base("VIDEO_SYNC_TEST_BASE")?;
+        let pi4 = fixture_base("VIDEO_SYNC_TEST_PI4_BASE")?;
+        for (path, wrong_board) in [(&zero, Board::Pi4), (&pi4, Board::Zero2w)] {
+            let error = Base::open(path, wrong_board)
+                .err()
+                .context("accepted the wrong image")?;
+            assert!(error.to_string().contains("base for"), "{error:#}");
+        }
+        verify_exports(
+            BTreeMap::from([(Board::Zero2w, zero), (Board::Pi4, pi4)]),
+            [Board::Zero2w, Board::Pi4],
+        )
+    }
+
+    fn fixture_base(variable: &str) -> Result<PathBuf> {
+        std::env::var_os(variable)
+            .map(PathBuf::from)
+            .with_context(|| format!("set {variable} to the matching sdcard.img"))
+    }
+
+    fn verify_exports(base_images: BTreeMap<Board, PathBuf>, boards: [Board; 2]) -> Result<()> {
         let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media");
         let destination = tempfile::tempdir()?;
         let players = ["a", "b"]
-            .map(|id| Player {
+            .into_iter()
+            .zip(boards)
+            .map(|(id, board)| Player {
                 name: format!("video-{id}"),
+                board,
                 video: media.join(format!("player-{id}.mp4")),
             })
-            .into_iter()
             .collect();
         let result = export(
             ExportRequest {
-                base_image: test_base.into(),
+                base_images,
                 destination: destination.path().into(),
                 wifi: Some(Wifi {
                     country: "AU".into(),
@@ -343,6 +386,13 @@ mod tests {
             let mut image = File::open(&path)?;
             let mut mbr = [0; 512];
             image.read_exact(&mut mbr)?;
+            assert_eq!(exported.board, boards[index]);
+            assert_eq!(mbr[440..444], boards[index].disk_signature().to_le_bytes());
+            assert!(
+                exported
+                    .filename
+                    .ends_with(&format!("-{}.img", boards[index].slug()))
+            );
             let start = u32::from_le_bytes(mbr[486..490].try_into()?) as u64 * 512;
             let length = u32::from_le_bytes(mbr[490..494].try_into()?) as u64 * 512;
             assert!(

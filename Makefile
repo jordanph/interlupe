@@ -1,9 +1,12 @@
 .PHONY: test rust-check rust-lab rust-decode rust-decode-build lab docker pi fixtures hardware-build hardware-deploy hardware-test hardware-display hardware-pair hardware-service-render hardware-service-stage hardware-service-install hardware-service-status hardware-service-stop hardware-recovery
 .DEFAULT_GOAL := test
 
-.PHONY: boot-image
+.PHONY: boot-image boot-image-pi4
 boot-image:
 	sh tools/boot-image.sh
+
+boot-image-pi4:
+	sh tools/boot-image.sh pi4
 
 rust-decode-build:
 	docker build -f dev/Dockerfile -t video-sync-rust .

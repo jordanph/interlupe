@@ -2,7 +2,13 @@
 set -eu
 
 target=$1
+case "$2" in
+    zero2w) disk_signature=5653594e ;;
+    pi4) disk_signature=56535034 ;;
+    *) echo "Unknown image board: $2" >&2; exit 2 ;;
+esac
 install -d "$target/data"
+printf '%s-03\n' "$disk_signature" > "$target/etc/video-sync-data-partuuid"
 ln -snf /run/resolv.conf "$target/etc/resolv.conf"
 rm -f "$target/etc/init.d/S50sshd"
 

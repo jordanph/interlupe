@@ -1,12 +1,10 @@
 # Minimal boot image for video-sync
 
-Design based on repository revision `404b002`. The first target is the
-**Raspberry Pi Zero 2 W on ARMv7 hard-float glibc**. Use the same Buildroot
-external tree for a separate **Pi 5 AArch64 glibc** image. Pi 4 can share the
-H.264 userspace profile with Zero 2 W and needs its own boot files, kernel
-configuration and physical acceptance run. The [first Zero 2 W recipe](../image/README.md)
-exports the image and its generated filesystem manifest. The inventory below
-also covers requirements for the proposed Pi 4 and Pi 5 profiles.
+The [Buildroot profiles](../image/README.md) for **Raspberry Pi Zero 2 W**
+and **Raspberry Pi 4 Model B** share a 32-bit ARM hard-float glibc userspace
+and H.264 media contract. Each build uses its own boot files and kernel
+configuration and exports an image and filesystem manifests. The inventory
+below also covers the proposed **Pi 5 AArch64 glibc** profile.
 
 The planned first image boots from microSD and runs the current player directly
 under Linux. It supports HDMI, local MP4 media, LAN coordination, unattended

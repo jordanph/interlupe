@@ -12,7 +12,7 @@
     <div class="mark" aria-hidden="true"><i></i><i></i><i></i></div>
     <div>
       <h1>Video Sync Installer</h1>
-      <p>Prepare SD cards for Raspberry Pi Zero 2 W</p>
+      <p>Prepare SD cards for Raspberry Pi Zero 2 W and Pi 4 Model B</p>
     </div>
   </header>
   <main>
@@ -49,12 +49,16 @@
           <div class="section-heading">
             <div>
               <h2 id="files-heading">Image files</h2>
-              <p>Choose the Buildroot base image and a folder for the finished SD card images.</p>
+              <p>Choose a Buildroot base for each Pi model in this setup.</p>
             </div>
           </div>
-          <div class="file-row">
-            <div><strong>Zero 2 W base image</strong><span id="base-selection" class="file">No image selected</span></div>
-            <button type="button" id="base-picker" class="secondary">Choose image…</button>
+          <div class="file-row" id="zero2w-base">
+            <div><strong>Zero 2 W base image</strong><span id="zero2w-selection" class="file">No image selected</span></div>
+            <button type="button" id="zero2w-picker" class="secondary" aria-label="Choose Zero 2 W base image">Choose image…</button>
+          </div>
+          <div class="file-row" id="pi4-base" hidden>
+            <div><strong>Pi 4 Model B base image</strong><span id="pi4-selection" class="file">No image selected</span></div>
+            <button type="button" id="pi4-picker" class="secondary" aria-label="Choose Pi 4 Model B base image">Choose image…</button>
           </div>
           <div class="file-row">
             <div><strong>Export folder</strong><span id="folder-selection" class="file">No folder selected</span></div>
@@ -77,6 +81,12 @@
   <template id="player-row">
     <div class="player">
       <label>Player name <input class="name" type="text" maxlength="50" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" required></label>
+      <label>Pi model
+        <select class="board">
+          <option value="zero2w">Zero 2 W</option>
+          <option value="pi4">Pi 4 Model B</option>
+        </select>
+      </label>
       <div class="clip">
         <strong class="clip-name">No video selected</strong>
         <span class="clip-status" aria-live="polite"></span>

@@ -183,7 +183,7 @@ pub fn inspect(path: &Path, deadline: f64) -> Result<Media> {
     )?)
 }
 
-/// Validate a clip against the Zero 2 W appliance's supported installation profile.
+/// Validate a clip against the shared Zero 2 W and Pi 4 installation profile.
 pub fn inspect_zero2w(ffprobe: &Path, path: &Path, deadline: f64) -> Result<Media> {
     let data = probe(
         ffprobe,
@@ -212,11 +212,11 @@ pub fn inspect_zero2w(ffprobe: &Path, path: &Path, deadline: f64) -> Result<Medi
     let stream = probe.stream()?;
     ensure!(
         stream.codec_name == "h264" && stream.pix_fmt.as_deref() == Some("yuv420p"),
-        "Zero 2 W requires 8-bit 4:2:0 H.264"
+        "installation videos require 8-bit 4:2:0 H.264"
     );
     ensure!(
         stream.width <= 1920 && stream.height <= 1080,
-        "Zero 2 W videos must fit within 1920 × 1080"
+        "installation videos must fit within 1920 × 1080"
     );
     validate_frames(&probe)
 }

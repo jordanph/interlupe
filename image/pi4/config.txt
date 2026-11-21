@@ -1,0 +1,11 @@
+arm_64bit=0
+kernel=zImage
+start_file=start4.elf
+fixup_file=fixup4.dat
+disable_overscan=1
+disable_splash=1
+enable_uart=1
+auto_initramfs=0
+gpu_mem=76
+dtoverlay=disable-bt
+dtoverlay=vc4-kms-v3d-pi4

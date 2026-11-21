@@ -1,33 +1,33 @@
-# Zero 2 W boot image
+# Raspberry Pi boot images
 
 Build with Docker on macOS or Linux.
 
 ```sh
-make boot-image
+make boot-image       # Raspberry Pi Zero 2 W
+make boot-image-pi4   # Raspberry Pi 4 Model B
 # Optionally choose the number of cross-build workers.
-IMAGE_JOBS=8 make boot-image
+IMAGE_JOBS=8 make boot-image-pi4
 ```
 
 The Buildroot 2026.08.2 tarball is checked against its pinned SHA-256.
-Docker keeps the Linux build tree and download cache in the
+Docker keeps separate build trees and a shared download cache in the
 `video-sync-zero2w-build` volume. Set `IMAGE_BUILD_VOLUME` to a different
 name for a fresh build, especially after changing Buildroot package or
 kernel selections. Allow several gigabytes of Docker storage and time
 for kernel, media and host-tool compilation.
 
 The build exports `sdcard.img`, its three partition images, `SHA256SUMS`,
-and root filesystem file hashes and symlink listings to
-`artifacts/boot-image/`. The 32 MiB FAT partition and 256 MiB system
-partition are allocation sizes. The 512 MiB data partition is for the
-first hardware tests and can be enlarged offline for longer assets.
+and root filesystem file hashes and symlink listings. Zero 2 W exports to
+`artifacts/boot-image/`, and Pi 4 Model B exports to
+`artifacts/boot-image/pi4/`. The bases have a 32 MiB FAT partition, a 256 MiB system
+partition, and an empty 512 MiB data partition. The installer replaces the
+data partition with one sized for the selected video.
 
-The first image uses Buildroot's Zero 2 W kernel baseline (Raspberry Pi
-Linux 6.12) with the Pi firmware pinned by that Buildroot release, plus
-GStreamer 1.24.13. The Pi OS reference used newer versions. Confirm
-stateful H.264 decode and KMS behavior on the spare card. The kernel
-still carries much of the board defconfig's driver set. The first
-build keeps `gst-inspect-1.0` and `gst-launch-1.0` for diagnosis.
-It includes no separate wall-clock daemon.
+Both profiles use Raspberry Pi Linux 6.12, the Pi firmware pinned by
+Buildroot, and GStreamer 1.24.13. Each uses its board's kernel configuration,
+device tree, boot firmware and KMS overlay. Both profiles use stateful H.264
+decoding and the same media contract, so they can join the same playback
+cluster. They include `gst-inspect-1.0` and `gst-launch-1.0` for diagnosis.
 
 The startup image appears on HDMI once Linux has initialized VC4. The
 init script draws the bundled 480×270 PPM on the framebuffer before
@@ -36,7 +36,10 @@ KMS. A headless boot continues when the framebuffer is unavailable.
 
 ## Provision a spare SD card
 
-The [macOS installer](../installer/README.md) can populate this image before writing a card. Select the exported `sdcard.img` with its accompanying `sdcard.img.provisioning.sha256` file. To provision from Linux, use the manual process below.
+The [macOS installer](../installer/README.md) can populate either base and
+export a mixed batch. Select the base for each model used and keep its
+`sdcard.img.provisioning.sha256` beside it. To provision from Linux, use the
+manual process below.
 
 Write `sdcard.img` as a custom image to a **spare** microSD card.
 On a Linux machine, mount the third partition (label `video-data`).
@@ -90,7 +93,7 @@ rejoin. Serial boot logs are available at 115200 baud if SSH is absent.
 See the [image analysis](../docs/boot-image-manifest.md) for the dependency
 inventory and physical measurement plan.
 
-## Initial build verification
+## Initial Zero 2 W build verification
 
 The generated image is 800 MiB, including the 512 MiB data partition.
 About 109 MiB of space is used in the boot and root partitions combined,

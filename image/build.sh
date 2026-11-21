@@ -8,15 +8,24 @@ archive="$work/buildroot-$version.tar.xz"
 buildroot="$work/buildroot-$version"
 output="$work/output"
 action=${2:-all}
+board=${3:-zero2w}
+case "$board" in
+    zero2w) ;;
+    pi4) output="$work/output-pi4" ;;
+    *) echo "Unknown image board: $board" >&2; exit 2 ;;
+esac
 
-if [[ ! -f $archive ]]; then
-    wget -nv -O "$archive.part" "https://buildroot.org/downloads/buildroot-$version.tar.xz"
-    mv "$archive.part" "$archive"
-fi
-echo "bc9497c8e3a734c277e541e2f7fcf9a6275dc92f75bd2f753b05981c54be8705  $archive" | sha256sum -c -
-if [[ ! -f $buildroot/Makefile ]]; then
-    tar -xf "$archive" -C "$work"
-fi
+(
+    flock 9
+    if [[ ! -f $archive ]]; then
+        wget -nv -O "$archive.part" "https://buildroot.org/downloads/buildroot-$version.tar.xz"
+        mv "$archive.part" "$archive"
+    fi
+    echo "bc9497c8e3a734c277e541e2f7fcf9a6275dc92f75bd2f753b05981c54be8705  $archive" | sha256sum -c -
+    if [[ ! -f $buildroot/Makefile ]]; then
+        tar -xf "$archive" -C "$work"
+    fi
+) 9>"$work/buildroot.lock"
 
 export VIDEO_SYNC_SOURCE_HASH
 VIDEO_SYNC_SOURCE_HASH=$(
@@ -26,7 +35,7 @@ VIDEO_SYNC_SOURCE_HASH=$(
 )
 export BR2_DL_DIR="$work/dl"
 build=(make -C "$buildroot" "O=$output" "BR2_EXTERNAL=$project/image")
-"${build[@]}" video_sync_zero2w_defconfig
+"${build[@]}" "video_sync_${board}_defconfig"
 if [[ $action != config ]]; then
     "${build[@]}" "$action" "BR2_JLEVEL=${IMAGE_JOBS:-4}"
 fi

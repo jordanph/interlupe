@@ -55,8 +55,8 @@ section {
 .count { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .count input { width: 61px; }
 label, strong { font-weight: 600; }
-label > input:not([type="checkbox"]) { display: block; margin-top: 4px; }
-input:not([type="checkbox"]) {
+label > input:not([type="checkbox"]), label > select { display: block; margin-top: 4px; }
+input:not([type="checkbox"]), select {
   padding: 7px 9px;
   min-width: 0;
   border: 1px solid #bcc8d5;
@@ -67,7 +67,7 @@ input:not([type="checkbox"]) {
   background: #fff;
 }
 input[type="checkbox"] { accent-color: var(--accent); vertical-align: -2px; }
-input:focus-visible, button:focus-visible { outline: 2px solid #27836e; outline-offset: 2px; }
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid #27836e; outline-offset: 2px; }
 button {
   font: inherit;
   font-weight: 600;
@@ -84,14 +84,14 @@ button:disabled { opacity: .55; cursor: default; }
 .primary:hover:not(:disabled) { background: #193f37; }
 .player, .file-row {
   display: grid;
-  grid-template-columns: minmax(130px, 1fr) minmax(140px, 2fr) auto;
+  grid-template-columns: minmax(90px, 1fr) minmax(120px, 1fr) minmax(80px, 2fr) auto;
   align-items: end;
   gap: 16px;
   border-top: 1px solid #e8ecf2;
   padding: 9px 0;
 }
 .player:last-child, .file-row:last-child { padding-bottom: 0; }
-.player input, .wifi-fields input { width: 100%; }
+.player input, .player select, .wifi-fields input { width: 100%; }
 .clip { align-self: center; min-width: 0; }
 .clip-name, .file {
   overflow: hidden;
@@ -119,4 +119,7 @@ footer {
   padding: 13px 0;
   background: #f3f5f8;
   border-top: 1px solid var(--line);
+}
+@media (max-width: 620px) {
+  .player { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; }
 }

@@ -4,7 +4,8 @@ set -eu
 case "$1" in
     start)
         : > /run/resolv.conf
-        mount -t ext4 -o nosuid,nodev,noexec /dev/disk/by-partuuid/5653594e-03 /data
+        partuuid=$(cat /etc/video-sync-data-partuuid)
+        mount -t ext4 -o nosuid,nodev,noexec "/dev/disk/by-partuuid/$partuuid" /data
         if [ -s /data/hosts ]; then
             cat /etc/hosts /data/hosts > /run/hosts
             mount -o bind /run/hosts /etc/hosts

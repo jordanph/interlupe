@@ -1,14 +1,15 @@
 #!/bin/sh
 set -eu
 
-board=$(dirname "$0")
-"$board/verify-target.sh" "$TARGET_DIR"
+common=$(dirname "$0")
+board=$2
+"$common/verify-target.sh" "$TARGET_DIR" "$board"
 GENIMAGE_TMP="$BUILD_DIR/genimage-video-sync"
 empty_root=$(mktemp -d)
 trap 'rmdir "$empty_root"' EXIT
 rm -rf "$GENIMAGE_TMP"
 genimage --rootpath "$empty_root" --tmppath "$GENIMAGE_TMP" --inputpath "$BINARIES_DIR" \
-    --outputpath "$BINARIES_DIR" --config "$board/genimage.cfg"
+    --outputpath "$BINARIES_DIR" --config "$common/../$board/genimage.cfg"
 
 (
     cd "$BINARIES_DIR"

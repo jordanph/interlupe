@@ -4,7 +4,8 @@ const { open } = window.__TAURI__.dialog;
 const byId = (id) => document.getElementById(id);
 const players = [];
 const status = byId("status");
-let baseImage;
+const boards = { zero2w: "Zero 2 W", pi4: "Pi 4 Model B" };
+const baseImages = {};
 let destination;
 let exporting = false;
 
@@ -35,10 +36,13 @@ function updateReadiness() {
   const clips = players.map(({ clip }) => clip);
   const complete = clips.every(Boolean);
   const aligned = complete && clips.every((clip) => clip.frames === clips[0].frames);
-  byId("export").disabled = !(aligned && baseImage && destination);
+  const requiredBoards = new Set(players.map(({ board }) => board.value));
+  for (const board of Object.keys(boards)) byId(`${board}-base`).hidden = !requiredBoards.has(board);
+  const missingBase = [...requiredBoards].find((board) => !baseImages[board]);
+  byId("export").disabled = !(aligned && !missingBase && destination);
   if (aligned) {
     const { frames, fps } = clips[0];
-    const missing = !baseImage ? " Choose a base image." : !destination ? " Choose an export folder." : "";
+    const missing = missingBase ? ` Choose a ${boards[missingBase]} base image.` : !destination ? " Choose an export folder." : "";
     showStatus(`${frames.toLocaleString()} matching frames at ${fps} fps.${missing}`);
   } else if (complete) {
     showStatus("Frame counts differ. Choose clips with matching durations.", true);
@@ -50,13 +54,15 @@ function updateReadiness() {
 function addPlayer() {
   const row = byId("player-row").content.firstElementChild.cloneNode(true);
   const name = row.querySelector(".name");
+  const board = row.querySelector(".board");
   name.value = `video-${String.fromCharCode(97 + players.length)}`;
   const videoLabel = row.querySelector(".clip-name");
   const clipStatus = row.querySelector(".clip-status");
   const button = row.querySelector(".video-picker");
-  const player = { row, name, video: null, clip: null };
+  const player = { row, name, board, video: null, clip: null };
   players.push(player);
   byId("players").append(row);
+  board.addEventListener("change", updateReadiness);
   button.addEventListener("click", async () => {
     await pick({ title: `Choose a video for ${name.value}`, filters: [{ name: "MP4 video", extensions: ["mp4"] }] }, async (path) => {
       player.video = path;
@@ -102,14 +108,16 @@ function updatePlayers() {
 
 byId("count").addEventListener("change", updatePlayers);
 byId("offline").addEventListener("change", updateWifi);
-byId("base-picker").addEventListener("click", () => pick({
-  title: "Select the Zero 2 W base image",
-  filters: [{ name: "SD card image", extensions: ["img"] }],
-}, (path) => {
-  baseImage = path;
-  selectionPath("base-selection", path);
-  updateReadiness();
-}));
+for (const [board, label] of Object.entries(boards)) {
+  byId(`${board}-picker`).addEventListener("click", () => pick({
+    title: `Select the ${label} base image`,
+    filters: [{ name: "SD card image", extensions: ["img"] }],
+  }, (path) => {
+    baseImages[board] = path;
+    selectionPath(`${board}-selection`, path);
+    updateReadiness();
+  }));
+}
 byId("folder-picker").addEventListener("click", () => pick({
   title: "Select an export folder", directory: true,
 }, (path) => {
@@ -127,7 +135,7 @@ function showImages(result) {
     const name = document.createElement("strong");
     const details = document.createElement("span");
     name.textContent = image.filename;
-    details.textContent = `${image.hostname} · ${(image.bytes / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 1 })} MiB`;
+    details.textContent = `${boards[image.board]} · ${image.hostname} · ${(image.bytes / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 1 })} MiB`;
     item.append(name, details);
     list.append(item);
   }
@@ -144,8 +152,8 @@ byId("setup").addEventListener("submit", async (event) => {
   const exportButton = byId("export");
   if (exporting || exportButton.disabled) return;
   const request = {
-    baseImage, destination,
-    players: players.map(({ name, video }) => ({ name: name.value, video })),
+    baseImages, destination,
+    players: players.map(({ name, board, video }) => ({ name: name.value, board: board.value, video })),
     wifi: byId("offline").checked ? null : {
       ssid: byId("ssid").value,
       password: byId("password").value,

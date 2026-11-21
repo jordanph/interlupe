@@ -2,6 +2,29 @@
 set -eu
 
 target=$1
+board=$2
+case "$board" in
+    zero2w)
+        wifi_files='brcmfmac43430-sdio.raspberrypi,model-zero-2-w.bin
+brcmfmac43430-sdio.raspberrypi,model-zero-2-w.txt
+brcmfmac43430b0-sdio.raspberrypi,model-zero-2-w.bin
+brcmfmac43430b0-sdio.raspberrypi,model-zero-2-w.txt'
+        ;;
+    pi4)
+        wifi_files='brcmfmac43455-sdio.raspberrypi,4-model-b.bin
+brcmfmac43455-sdio.raspberrypi,4-model-b.txt
+brcmfmac43455-sdio.raspberrypi,4-model-b.clm_blob'
+        ;;
+    *) echo "Unknown image board: $board" >&2; exit 2 ;;
+esac
+
+for file in $wifi_files; do
+    if [ ! -e "$target/lib/firmware/brcm/$file" ]; then
+        echo "Missing $board wireless firmware: $file" >&2
+        exit 1
+    fi
+done
+
 for path in \
     /bin/busybox /lib/ld-linux-armhf.so.3 /usr/bin/video-sync /usr/bin/ffprobe \
     /usr/sbin/fbset /sbin/fbsplash /etc/init.d/S12boot-splash \
@@ -9,10 +32,6 @@ for path in \
     /usr/sbin/wpa_supplicant /usr/sbin/sshd /usr/bin/rsync /usr/bin/ssh-keygen \
     /usr/sbin/avahi-daemon /usr/lib/libnss_mdns4_minimal.so.2 \
     /lib/firmware/regulatory.db /lib/firmware/regulatory.db.p7s \
-    /lib/firmware/brcm/brcmfmac43430-sdio.raspberrypi,model-zero-2-w.bin \
-    /lib/firmware/brcm/brcmfmac43430-sdio.raspberrypi,model-zero-2-w.txt \
-    /lib/firmware/brcm/brcmfmac43430b0-sdio.raspberrypi,model-zero-2-w.bin \
-    /lib/firmware/brcm/brcmfmac43430b0-sdio.raspberrypi,model-zero-2-w.txt \
     /usr/libexec/gstreamer-1.0/gst-plugin-scanner \
     /usr/lib/gstreamer-1.0/libgstcoreelements.so \
     /usr/lib/gstreamer-1.0/libgstapp.so \
@@ -21,7 +40,7 @@ for path in \
     /usr/lib/gstreamer-1.0/libgstvideo4linux2.so \
     /usr/lib/gstreamer-1.0/libgstkms.so; do
     if [ ! -e "$target$path" ]; then
-        echo "Missing Zero 2 W runtime file: $path" >&2
+        echo "Missing $board runtime file: $path" >&2
         exit 1
     fi
 done
@@ -34,7 +53,7 @@ readelf -l "$target/usr/bin/video-sync" |
 # The decoder and wireless driver must be available to coldplug.
 for module in bcm2835-codec brcmfmac vc4; do
     if ! find "$target/lib/modules" -name "$module.ko*" -print -quit | grep -q .; then
-        echo "Missing Zero 2 W kernel module: $module" >&2
+        echo "Missing $board kernel module: $module" >&2
         exit 1
     fi
 done
