@@ -4,7 +4,7 @@ The macOS app builds one SD card image per player from Raspberry Pi Zero 2 W and
 
 ## Build and run
 
-Install the Xcode command line tools, Rust and Node.js. The installed app uses FFmpeg and e2fsprogs locally. With Homebrew:
+Install the Xcode command line tools, Rust and Node.js (20.19+ on Node 20, or 22.12+). The installed app uses FFmpeg and e2fsprogs locally. With Homebrew:
 
 ```sh
 brew install ffmpeg e2fsprogs
@@ -21,9 +21,9 @@ npm run tauri build
 open 'src-tauri/target/release/bundle/macos/Video Sync Installer.app'
 ```
 
-For local development, run `cargo run --manifest-path installer/src-tauri/Cargo.toml` from the repository root. The macOS bundle expects the tools on PATH or in the standard Homebrew locations for Apple Silicon and Intel.
+For local development, run `npm run tauri dev` from `installer/`. This builds the shadcn frontend and opens it in Tauri. Run `npm run build` before invoking Cargo directly. The macOS bundle expects the tools on PATH or in the standard Homebrew locations for Apple Silicon and Intel.
 
-To exercise the full export, including a mixed batch, run from the repository root:
+To exercise the full export, including a mixed batch, build the frontend with `npm --prefix installer run build`, then run from the repository root:
 
 ```sh
 PATH="$(brew --prefix e2fsprogs)/sbin:$PATH" \
@@ -34,9 +34,10 @@ PATH="$(brew --prefix e2fsprogs)/sbin:$PATH" \
 
 ## Prepare a set of cards
 
-1. Add 1–16 players. Select Zero 2 W or Pi 4 Model B for each player, then give it a name and an H.264 MP4. Clips may show different content. Each must use 8-bit 4:2:0 video, fit within 1920 × 1080, start at timestamp zero on a keyframe, and use constant 30 fps with B-frames disabled. All clips must have the same number of frames.
-2. Enter the country code, network name and password for a shared 2.4 GHz WPA2 Personal network. A single Pi can be prepared for offline playback. The app stores the derived WPA2 key inside each card image. Keep the images private.
-3. Select the bases for the models in your batch. Use `artifacts/boot-image/sdcard.img` for Zero 2 W and `artifacts/boot-image/pi4/sdcard.img` for Pi 4 Model B. Choose an export folder. The installer checks the board and checksum for each base and creates a new folder with one image per player and `SHA256SUMS`. Each exported data partition uses the selected video’s size plus 5% and 64 MiB of headroom, rounded up to a whole MiB.
-4. In Raspberry Pi Imager, select each exported `.img` using **Use custom** and write it to a separate SD card with enough capacity. The filename ends in `-zero2w.img` or `-pi4.img`. Skip any OS customisation prompts. Insert each card in its assigned Pi and attach HDMI before powering on.
+1. In **Players**, add 1–16 players. Select Zero 2 W or Pi 4 Model B for each player, then give it a name and an H.264 MP4. Clips may show different content. Each must use 8-bit 4:2:0 video, fit within 1920 × 1080, start at timestamp zero on a keyframe, and use constant 30 fps with B-frames disabled. All clips must have the same number of frames.
+2. In **Wi-Fi**, enter the country code, network name and password for a shared 2.4 GHz WPA2 Personal network. A single Pi can be prepared for offline playback. The app stores the derived WPA2 key inside each card image. Keep the images private.
+3. In **Image files**, select the bases for the models in your batch. Use `artifacts/boot-image/sdcard.img` for Zero 2 W and `artifacts/boot-image/pi4/sdcard.img` for Pi 4 Model B. Choose an export folder.
+4. In **Review**, check the player assignments and output location, then select **Create images**. The installer checks the board and checksum for each base and creates a new folder with one image per player and `SHA256SUMS`. Each exported data partition uses the selected video’s size plus 5% and 64 MiB of headroom, rounded up to a whole MiB.
+5. In Raspberry Pi Imager, select each exported `.img` using **Use custom** and write it to a separate SD card with enough capacity. The filename ends in `-zero2w.img` or `-pi4.img`. Skip any OS customisation prompts. Insert each card in its assigned Pi and attach HDMI before powering on.
 
 The installer adds the same 12-hex-character UUID suffix to the network names in a batch. A player labelled `video-a` might be reachable as `video-a-6c1eb98504a2.local`. All cards in a batch share the same peer list. Keep the original images if you need to replace a card later, or export and replace the whole set together to get a new set of addresses. The Wi-Fi network must pass local multicast and allow the players to reach one another over TCP. Guest networks with client isolation cannot run a multi-player installation.

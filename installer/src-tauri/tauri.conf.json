@@ -3,7 +3,11 @@
   "productName": "Video Sync Installer",
   "version": "0.1.0",
   "identifier": "com.videosync.sd-installer",
-  "build": { "frontendDist": "../frontend" },
+  "build": {
+    "beforeDevCommand": "npm run build",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
   "app": {
     "withGlobalTauri": true,
     "windows": [{
