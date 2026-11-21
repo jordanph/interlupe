@@ -120,7 +120,7 @@ do not delete required modules simply because the application has no audio.
 | Device initialization | Required modules/firmware loaded and predictable DRM/video permissions | Keep udev initially; evaluate devtmpfs + mdev with explicit module loading in Buildroot. Some plugin builds still require libudev/libgudev libraries even without a udev daemon. |
 | Playback | Release `video-sync` built with `--features gstreamer` | Start with explicit `--backend kms --decoder v4l2h264dec`, node identity, media, coordinator address and writable output path. Defaults otherwise select simulation/software decoding. |
 | GStreamer | Core, app/base/video/allocator support and the plugins below, including their library dependencies | Build selected features; do not install every plugin collection in the final image. |
-| Media validation | `ffprobe` executable with local MP4/H.264 frame inspection and JSON output | Required by the current application. A smaller build can replace the distro executable; removing it requires application changes. |
+| Media inspection | `ffprobe` with local MP4/H.264 stream metadata and JSON output | Boot uses stream metadata. Run full frame validation when installing or replacing media. |
 | Wi-Fi and addressing | One Wi-Fi authentication manager, firmware, regulatory data, link recovery, and static addressing or one DHCP client | Keep NetworkManager during reference work. Buildroot candidate: wpa_supplicant + BusyBox udhcpc. Avoid duplicate network managers. |
 | Clock management | One Chrony instance, explicit LAN reference, readable clock quality/drift state | Required for the intended synchronized appliance; not integrated into the current player estimator. No Internet NTP dependency. |
 | Remote maintenance | SSH key authentication, shell, rsync and stable node addresses | Keep OpenSSH + rsync initially. Dropbear is a later size option only after verifying the existing Mac workflow. |
@@ -186,25 +186,12 @@ delete arbitrary shared libraries from the reference image to chase size.
 
 ### Move full media validation out of every startup
 
-[`src/media.rs`](../src/media.rs) currently launches `ffprobe -show_frames` and
-parses frame metadata before READY. That requires frame-level inspection,
-including H.264 decode capability in the probe, rather than just reading an MP4
-header. The distro `ffprobe` links a large general-purpose multimedia stack.
-Its full-file scan adds startup CPU and latency proportional to media length.
-The 64 MiB capture limit in Rust is not a total process-memory bound; JSON
-parsing, ffprobe and decoder memory are additional costs. See
+[`src/media.rs`](../src/media.rs) reads stream metadata at startup. The separate
+`video-sync validate-media` command uses `ffprobe -show_frames` during
+installation and requires a software decoder for the target codec. A smaller
+runtime probe is possible if the full check runs on the provisioning host.
+Test reduced builds against representative valid and invalid media. See
 [ffprobe's frame reporting options](https://ffmpeg.org/ffprobe.html#Main-options).
-
-First ship a reduced `ffprobe` build with only the needed local-file/container/
-H.264/JSON capabilities and its actual dependency closure. Keep frame-validation
-semantics unchanged and test it against valid and deliberately invalid media.
-
-Then add an install-time validation manifest bound to the exact asset content,
-media-contract version and session requirements. At boot, verify asset identity
-and compatibility without rebuilding the entire frame list. A full-file digest
-still costs an SD read, so measure it too. Preserve mismatch/corruption detection;
-do not simply skip checks to improve boot numbers. Once that replacement is
-verified, production images can omit ffprobe and its FFmpeg libraries.
 
 ### Bound production telemetry
 

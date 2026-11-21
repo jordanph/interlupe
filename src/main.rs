@@ -1,6 +1,10 @@
 use clap::{Parser, Subcommand};
+use std::path::PathBuf;
 use video_sync::{
+    backend::Decoder,
+    clock::monotonic,
     coordinator::{self, CoordinatorArgs},
+    media,
     player::{self, PlayerArgs},
 };
 
@@ -20,11 +24,50 @@ enum Command {
     Coordinator(CoordinatorArgs),
     /// Follow a shared timeline with simulation or optional GStreamer decoding.
     Player(PlayerArgs),
+    /// Validate every video frame before installing media on a player.
+    ValidateMedia {
+        #[arg(long)]
+        media: PathBuf,
+        #[arg(long, value_enum)]
+        decoder: Decoder,
+        #[arg(long, default_value_t = 30)]
+        fps: u32,
+        #[arg(long)]
+        frames: u32,
+        /// Maximum scan time in seconds.
+        #[arg(long, default_value_t = 2400.0)]
+        timeout: f64,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Coordinator(args) => coordinator::run(args),
         Command::Player(args) => player::run(args),
+        Command::ValidateMedia {
+            media,
+            decoder,
+            fps,
+            frames,
+            timeout,
+        } => {
+            anyhow::ensure!(
+                timeout.is_finite() && timeout > 0.0,
+                "timeout must be positive and finite"
+            );
+            anyhow::ensure!(
+                fps == 30 && frames > 0,
+                "expected 30 fps and a positive frame count"
+            );
+            println!("Validating every frame in {}", media.display());
+            let inspected = media::inspect(&media, monotonic() + timeout)?;
+            inspected.check_decoder(decoder)?;
+            inspected.check_timing(fps, frames)?;
+            println!(
+                "Validated {} frames at {} fps",
+                inspected.frames, inspected.fps
+            );
+            Ok(())
+        }
     }
 }

@@ -89,9 +89,13 @@ ssh -t pi@video-b.local 'sudo sh /home/pi/video-sync/services/install.sh'
 
 Alternatively `make hardware-service-install HOST=... SERVICE_ARGS='...'` stages
 and activates using `sudo -n` when noninteractive sudo is available. Do not enable
-passwordless sudo just for this workflow. Installation enables boot startup and
-restarts the selected services. Stop finite diagnostic players first to release
-KMS ownership. On a shared or untrusted network, restrict TCP 9400 to the playback
+passwordless sudo just for this workflow. The installer scans every frame of the
+configured media as the player user before changing services. Set `--frames` to
+the clip's frame count when staging the configuration. Future starts only read
+stream metadata and preroll. For a manual media replacement, run
+`video-sync validate-media` with the new media, decoder and frame count before
+switching the player. Stop finite diagnostic players first to release KMS
+ownership. On a shared or untrusted network, restrict TCP 9400 to the playback
 LAN: the existing coordination protocol has no authentication.
 
 The coordinator runs on video-a at TCP 9400; both players use

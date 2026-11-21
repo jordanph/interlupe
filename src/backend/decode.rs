@@ -187,14 +187,8 @@ impl GstDecode {
         self.take_next()
     }
     pub(super) fn validate_media(&self, session: &Session, deadline: f64) -> Result<media::Media> {
-        let metadata = media::inspect(&self.path, deadline)?;
-        ensure!(
-            metadata.codec == self.decoder.codec(),
-            "media codec {} does not match requested decoder {} ({}); no fallback selected",
-            metadata.codec,
-            self.decoder.factory(),
-            self.decoder.codec()
-        );
+        let metadata = media::read_stream(&self.path, deadline, session.frames)?;
+        metadata.check_decoder(self.decoder)?;
         metadata.matches(session)?;
         Ok(metadata)
     }

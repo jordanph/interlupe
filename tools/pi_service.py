@@ -62,8 +62,12 @@ RuntimeMaxFileSize=1M
 RateLimitIntervalSec=30s
 RateLimitBurst=100
 """
-    commands = ["#!/bin/sh", "set -eu", 'cd "$(dirname "$0")"',
-                "mkdir -p /etc/systemd/journald@video-sync.conf.d",
+    commands = ["#!/bin/sh", "set -eu", 'cd "$(dirname "$0")"']
+    if "player" in roles:
+        commands.append(f"runuser -u {args.user} -- {args.root}/current/video-sync validate-media "
+                        f"--media {args.root}/{args.media} --decoder {args.decoder} "
+                        f"--fps {args.fps} --frames {args.frames}")
+    commands += ["mkdir -p /etc/systemd/journald@video-sync.conf.d",
                 "install -m 0644 journald.conf /etc/systemd/journald@video-sync.conf.d/video-sync.conf"]
     units = [f"video-sync-{role}.service" for role in roles]
     commands += [f"install -m 0644 {unit} /etc/systemd/system/{unit}" for unit in units]
@@ -84,7 +88,8 @@ def main():
     parser.add_argument("--node", default="player-a")
     parser.add_argument("--nodes", default="player-a,player-b")
     parser.add_argument("--coordinator", default="video-a.local:9400")
-    parser.add_argument("--decoder", choices=("v4l2h264dec", "v4l2slh265dec"), default="v4l2h264dec")
+    parser.add_argument("--decoder", choices=("v4l2h264dec", "v4l2slh265dec", "avdec_h264", "avdec_h265"),
+                        default="v4l2h264dec")
     parser.add_argument("--media", default="media/player-a.mp4")
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--frames", type=int, default=90)
@@ -114,6 +119,8 @@ def main():
     root = shlex.quote(args.root)
     ssh(f"test -x {root}/current/video-sync && "
         f"{root}/current/video-sync player --help | grep -q -- --continuous")
+    if "player" in roles:
+        ssh(f"{root}/current/video-sync validate-media --help >/dev/null")
     for group in ("video", "render"):
         ssh(f"getent group {group} >/dev/null")
     remote = args.root + "/services"

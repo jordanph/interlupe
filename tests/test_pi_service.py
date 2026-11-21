@@ -25,6 +25,12 @@ class ServiceTests(unittest.TestCase):
         self.assertIn("RuntimeMaxUse=8M", files["journald.conf"])
         self.assertIn("systemctl enable video-sync-coordinator.service video-sync-player.service", files["install.sh"])
 
+        install = files["install.sh"]
+        self.assertIn("validate-media --media /home/pi/video-sync/media/player-a-hevc.mp4 "
+                      "--decoder v4l2slh265dec --fps 30 --frames 90", install)
+        self.assertLess(install.index("validate-media"), install.index("install -m"))
+        self.assertNotIn("validate-media", player)
+
     def test_render_rejects_unit_argument_and_specifier_injection(self):
         for key, value in (("root", "/home/%u"), ("node", "a\\nExecStart=bad"),
                            ("coordinator", "host --backend simulate"), ("root", "relative/path")):

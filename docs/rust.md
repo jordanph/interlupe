@@ -56,7 +56,7 @@ Source layout:
 - `src/clock.rs`: monotonic clock, injected oscillator, bounded clock estimator.
 - `src/player.rs`: startup, polling/holdover, simulated dispatch, JSONL metrics.
 - `src/backend/`: simulation, bounded GStreamer decoding, and DRM/KMS output.
-- `src/media.rs`: strict ffprobe validation of local H.264 or HEVC media.
+- `src/media.rs`: install-time frame validation and startup stream metadata for H.264 and HEVC.
 
 The player skips obsolete indices when behind and holds when ahead. A polling
 thread updates clock estimates without blocking the frame loop. Temporary socket
@@ -202,11 +202,19 @@ python3 tools/run_lab.py --backend gstreamer --player-b-decoder avdec_h265 \
   --output artifacts/mixed-codec
 ```
 
-Before READY, ffprobe checks H.264 or HEVC, constant 30 fps, every frame timestamp, a first
-keyframe, no B frames, and the session's frame count/rate. Probe execution shares
-the startup deadline and captures at most 64 MiB of metadata. The decoder then
-opens the MP4 and retains its first decoded frame with validated PTS. Each later
-sample is also checked against the expected frame index.
+Run the full check when installing or replacing media. The Raspberry Pi service
+installer does this before enabling or restarting the player. For manual installs,
+pass the media path, decoder and expected frame count directly:
+
+```sh
+video-sync validate-media --media media/player-a.mp4 --decoder v4l2h264dec --frames 90
+```
+
+The install check uses ffprobe to validate the codec, frame count, first keyframe,
+absence of B-frames and every 30 fps timestamp. At startup the player probes just
+the stream metadata, checks compatibility with the decoder and session, and
+prerolls the first frame before sending READY. Each decoded sample is still
+checked against the expected frame index during playback.
 
 The [appsink](https://gstreamer.freedesktop.org/documentation/app/appsink.html)
 queue holds at most four samples. Near each loop boundary, the backend retains

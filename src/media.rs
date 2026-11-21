@@ -1,4 +1,4 @@
-//! Strict initial media contract, validated before a decoder can announce READY.
+//! Full media validation for installation and stream metadata for player startup.
 use std::{
     io::Read,
     path::Path,
@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
-use crate::{clock::monotonic, protocol::Session};
+use crate::{backend::Decoder, clock::monotonic, protocol::Session};
 
 #[derive(Debug, PartialEq)]
 pub struct Media {
@@ -25,6 +25,7 @@ pub struct Media {
 #[derive(Deserialize)]
 struct Probe {
     streams: Vec<Stream>,
+    #[serde(default)]
     frames: Vec<Frame>,
 }
 
@@ -35,6 +36,7 @@ struct Stream {
     height: u32,
     avg_frame_rate: String,
     r_frame_rate: String,
+    nb_frames: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -54,27 +56,43 @@ fn is_thirty_fps(rate: &str) -> bool {
     }
 }
 
+impl Probe {
+    fn stream(&self) -> Result<&Stream> {
+        let [stream] = self.streams.as_slice() else {
+            anyhow::bail!("expected one video stream");
+        };
+        ensure!(
+            matches!(stream.codec_name.as_str(), "h264" | "hevc")
+                && is_thirty_fps(&stream.avg_frame_rate)
+                && is_thirty_fps(&stream.r_frame_rate),
+            "media requires H.264 or HEVC at constant 30 fps"
+        );
+        ensure!(
+            stream.width > 0 && stream.height > 0,
+            "invalid video dimensions"
+        );
+        Ok(stream)
+    }
+}
+
+impl Stream {
+    fn media(&self, frames: u32, keyframes: Vec<u32>) -> Media {
+        Media {
+            codec: self.codec_name.clone(),
+            fps: 30,
+            frames,
+            width: self.width,
+            height: self.height,
+            keyframes,
+        }
+    }
+}
+
 pub fn parse_probe(bytes: &[u8]) -> Result<Media> {
     let probe: Probe = serde_json::from_slice(bytes).context("invalid ffprobe output")?;
-    ensure!(
-        probe.streams.len() == 1 && !probe.frames.is_empty(),
-        "expected a video stream containing frames"
-    );
-    let stream = &probe.streams[0];
-    ensure!(
-        matches!(stream.codec_name.as_str(), "h264" | "hevc")
-            && is_thirty_fps(&stream.avg_frame_rate)
-            && is_thirty_fps(&stream.r_frame_rate),
-        "media requires H.264 or HEVC at constant 30 fps"
-    );
-    ensure!(
-        stream.width > 0 && stream.height > 0,
-        "invalid video dimensions"
-    );
-    ensure!(
-        probe.frames[0].key_frame == 1,
-        "first frame must be a keyframe"
-    );
+    let stream = probe.stream()?;
+    let first = probe.frames.first().context("expected video frames")?;
+    ensure!(first.key_frame == 1, "first frame must be a keyframe");
     let mut keyframes = Vec::new();
     for (index, frame) in probe.frames.iter().enumerate() {
         ensure!(
@@ -93,34 +111,86 @@ pub fn parse_probe(bytes: &[u8]) -> Result<Media> {
             keyframes.push(u32::try_from(index)?);
         }
     }
-    Ok(Media {
-        codec: stream.codec_name.clone(),
-        fps: 30,
-        frames: u32::try_from(probe.frames.len())?,
-        width: stream.width,
-        height: stream.height,
-        keyframes,
-    })
+    Ok(stream.media(u32::try_from(probe.frames.len())?, keyframes))
+}
+
+fn parse_stream_probe(bytes: &[u8], session_frames: u32) -> Result<Media> {
+    let probe: Probe = serde_json::from_slice(bytes).context("invalid ffprobe output")?;
+    let stream = probe.stream()?;
+    // Fragmented MP4 can omit the index count. Installation checks the actual
+    // frame count, and playback uses the session count for that file.
+    let frames = match stream.nb_frames.as_deref() {
+        None | Some("N/A") => session_frames,
+        Some(frames) => frames.parse().context("invalid video frame count")?,
+    };
+    Ok(stream.media(frames, Vec::new()))
 }
 
 impl Media {
     pub fn matches(&self, session: &Session) -> Result<()> {
+        self.check_timing(session.fps, session.frames)
+    }
+
+    pub fn check_timing(&self, fps: u32, frames: u32) -> Result<()> {
         ensure!(
-            self.fps == session.fps && self.frames == session.frames,
+            self.fps == fps && self.frames == frames,
             "video does not match session frame rate/count"
+        );
+        Ok(())
+    }
+
+    pub fn check_decoder(&self, decoder: Decoder) -> Result<()> {
+        ensure!(
+            self.codec == decoder.codec(),
+            "media codec {} does not match requested decoder {} ({}); no fallback selected",
+            self.codec,
+            decoder.factory(),
+            decoder.codec()
         );
         Ok(())
     }
 }
 
-/// Bound both validation time and captured output. A killed probe is always reaped.
+/// Fully validate media before deploying or replacing it.
 pub fn inspect(path: &Path, deadline: f64) -> Result<Media> {
+    parse_probe(&probe(
+        path,
+        deadline,
+        &[
+            "-show_frames",
+            "-show_entries",
+            "stream=codec_name,width,height,avg_frame_rate,r_frame_rate:frame=best_effort_timestamp_time,key_frame,pict_type",
+        ],
+    )?)
+}
+
+/// Get the dimensions and timing metadata without a frame-by-frame scan.
+pub fn read_stream(path: &Path, deadline: f64, session_frames: u32) -> Result<Media> {
+    parse_stream_probe(
+        &probe(
+            path,
+            deadline,
+            &[
+                "-show_entries",
+                "stream=codec_name,width,height,avg_frame_rate,r_frame_rate,nb_frames",
+            ],
+        )?,
+        session_frames,
+    )
+}
+
+/// Bound both probe time and captured output. A killed probe is always reaped.
+fn probe(path: &Path, deadline: f64, options: &[&str]) -> Result<Vec<u8>> {
     ensure!(monotonic() < deadline, "media validation startup timeout");
-    let mut child = Command::new("ffprobe").args([
-        "-v", "error", "-select_streams", "v:0", "-show_streams", "-show_frames", "-show_entries",
-        "stream=codec_name,width,height,avg_frame_rate,r_frame_rate:frame=best_effort_timestamp_time,key_frame,pict_type",
-        "-of", "json", "-i",
-    ]).arg(path).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("launch ffprobe (install FFmpeg to validate media)")?;
+    let mut child = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_streams"])
+        .args(options)
+        .args(["-of", "json", "-i"])
+        .arg(path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("launch ffprobe (install FFmpeg to inspect media)")?;
     const LIMIT: u64 = 64 * 1024 * 1024;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
@@ -163,7 +233,7 @@ pub fn inspect(path: &Path, deadline: f64) -> Result<Media> {
         "ffprobe failed: {}",
         String::from_utf8_lossy(&errors)
     );
-    parse_probe(&data)
+    Ok(data)
 }
 
 #[cfg(test)]
@@ -194,6 +264,17 @@ mod tests {
         session.frames = 180;
         assert!(m.matches(&session).is_err());
     }
+    #[test]
+    fn startup_reads_stream_metadata_without_frame_entries() {
+        let data = json!({"streams": [{"codec_name": "h264", "width": 1920, "height": 1080,
+            "avg_frame_rate": "30/1", "r_frame_rate": "30/1", "nb_frames": "19036"}]});
+        let bytes = serde_json::to_vec(&data).unwrap();
+        let media = parse_stream_probe(&bytes, 90).unwrap();
+        assert_eq!(media.frames, 19036);
+        assert!(media.check_timing(30, 90).is_err());
+        assert!(parse_probe(&bytes).is_err());
+    }
+
     #[test]
     fn hevc_matches_the_same_session_contract() {
         let mut data = fixture();
