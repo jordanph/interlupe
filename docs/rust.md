@@ -106,31 +106,38 @@ video-sync player --node player-a --cluster cluster.json \
   --output logs/player-a.jsonl --continuous
 ```
 
-- The first player online gets a head start campaigning. Players that come
-  online close together use randomized election timeouts. A majority of the
-  configured players must be reachable to elect and retain a coordinator.
+- An indefinite cluster gives election priority to the player that has been
+  looping locally longer. Players that come online close together use randomized
+  election timeouts. A majority of the configured players must be reachable to
+  elect and retain a coordinator.
   Three players tolerate one loss. A two-player cluster needs both for shared
   playback.
-- The leader schedules playback once a majority has validated and prerolled
-  its media. Later players join the current frame after their own READY.
+- If the elected leader is already looping an indefinite session, it publishes
+  that session's original start time and keeps playing on the same decoder and
+  display pipeline. Each joining player validates and prerolls its media, sends
+  READY, and then plays the current frame on the leader's timeline.
+- When the leader has no running local timeline to share, it schedules a start
+  once a majority has validated and prerolled its media.
 - In a multi-player configuration, a player with no reachable coordinator
   loops its clip locally using the configured frame rate and frame count.
-  Local playback has no shared clock or READY barrier. When a coordinator
-  becomes reachable, the player reopens its playback backend and joins the
-  shared session. Logs label these periods with `"mode": "local"` or
+  Local playback has no shared clock or READY barrier. When a different player
+  becomes coordinator, the player reopens its playback backend and joins that
+  leader's session. Logs label these periods with `"mode": "local"` or
   `"mode": "shared"`.
-- After a coordinator loss, the replacement creates a fresh session with a new
-  READY barrier and start time. Expect a playback gap during failover. Players
-  fall back to local looping after at most one second of shared clock
-  holdover, plus backend preparation time. Use `--continuous` for retries
-  after backend failures or completed finite sessions.
+- After a coordinator loss, a replacement can share its local loop if it has
+  already fallen back to local playback. Otherwise it creates a fresh session
+  with a new READY barrier and start time. Players following the departed
+  coordinator may see a playback gap. They fall back to local looping after at
+  most one second of shared clock holdover, plus backend preparation time. Use
+  `--continuous` for retries after backend failures or completed finite sessions.
 - The playback values in the example are defaults. A positive `duration` sets
   a finite session and `"renew": true` lets the leader schedule subsequent
   sessions. Keep the peer list fixed while running.
 
 Elections use Raft-style pre-voting, durable terms and votes, and
 quorum-confirmed heartbeats. The coordinator stops serving when its short
-quorum lease expires. Playback state is specific to each elected coordinator.
+quorum lease expires. A leader that started on a local loop can still play that
+loop independently while it lacks quorum.
 For a dedicated coordinator, use the standalone workflow above.
 
 ## GStreamer decoding

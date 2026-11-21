@@ -116,6 +116,80 @@ fn probe(address: SocketAddr) -> Option<Value> {
 }
 
 #[test]
+fn second_player_joins_the_first_players_running_loop() {
+    let mut lab = Lab::new();
+    let sockets = ["a", "b"].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let [a, b] = sockets
+        .each_ref()
+        .map(|socket| socket.local_addr().unwrap());
+    let peers = json!({"a": a, "b": b});
+    fs::write(
+        lab.dir.join("cluster.json"),
+        json!({"peers": peers}).to_string(),
+    )
+    .unwrap();
+    // A returning player can remember a newer election term than the one playing.
+    fs::write(
+        lab.dir.join("a.vote"),
+        json!({"member": "a", "peers": peers, "vote": {"term": 12, "node": "a"}}).to_string(),
+    )
+    .unwrap();
+    drop(sockets);
+
+    lab.elected_player("b");
+    lab.wait(|| {
+        lab.records("b").iter().any(|event| {
+            event["event"] == "frame" && event["mode"] == "local" && event["loop"] == 1
+        })
+    });
+    let original = lab.records("b")[0]["config"].clone();
+    lab.elected_player("a");
+    let shared_frames = |node| {
+        lab.records(node)
+            .into_iter()
+            .filter(|event| event["event"] == "frame" && event["mode"] == "shared")
+            .collect::<Vec<_>>()
+    };
+    lab.wait(|| !shared_frames("a").is_empty() && !shared_frames("b").is_empty());
+
+    assert_eq!(probe(a).unwrap()["unavailable"], true);
+    let reply = probe(b).unwrap();
+    assert_eq!(reply["config"], original);
+    assert_eq!(reply["ready"], json!(["a", "b"]));
+
+    let incumbent = lab.records("b");
+    assert_eq!(
+        incumbent
+            .iter()
+            .filter(|event| event["event"] == "prepared")
+            .count(),
+        1
+    );
+    let frames: Vec<_> = incumbent
+        .iter()
+        .filter(|event| event["event"] == "frame")
+        .collect();
+    assert!(
+        frames
+            .iter()
+            .all(|event| event["session_id"] == original["session_id"])
+    );
+    assert!(frames.windows(2).all(|pair| {
+        let gap = pair[1]["oracle"].as_f64().unwrap() - pair[0]["oracle"].as_f64().unwrap();
+        gap < 0.25
+    }));
+
+    let joined = &shared_frames("a")[0];
+    assert_eq!(joined["session_id"], original["session_id"]);
+    assert!(joined["absolute_frame"].as_i64().unwrap() >= 90);
+    let scheduled =
+        original["start"].as_f64().unwrap() + joined["absolute_frame"].as_f64().unwrap() / 30.0;
+    assert!((joined["scheduled"].as_f64().unwrap() - scheduled).abs() < 1e-6);
+    assert!((joined["oracle"].as_f64().unwrap() - scheduled).abs() < 0.1);
+    assert_eq!(joined["dropped"], 0);
+}
+
+#[test]
 fn first_online_coordinates_then_quorum_recovers_and_fences_an_isolated_leader() {
     let mut lab = Lab::new();
     let sockets = ["a", "b", "c"].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());

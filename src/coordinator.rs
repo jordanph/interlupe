@@ -84,6 +84,11 @@ impl State {
         self
     }
 
+    pub(crate) fn resume_local_playback(&mut self, node: &str, session: &Session) {
+        self.config = session.clone();
+        self.ready.insert(node.into());
+    }
+
     pub fn reply(&mut self, request: Request, received: f64) -> Result<Reply> {
         ensure!(self.nodes.contains(&request.node), "unknown node");
         if self.renew

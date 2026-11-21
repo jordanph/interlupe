@@ -26,6 +26,8 @@ const LEASE: f64 = 0.65;
 const PROMISE: f64 = 1.0;
 const TICK: Duration = Duration::from_millis(120);
 const RPC_TIMEOUT: Duration = Duration::from_millis(150);
+// Compare elapsed playback time across members, allowing for RPC transit time.
+const PLAYBACK_AGE_MARGIN: f64 = 2.0 * RPC_TIMEOUT.as_secs_f64();
 pub(crate) const HOLDOVER: f64 = PROMISE;
 
 fn campaign_delay() -> f64 {
@@ -182,6 +184,8 @@ struct Rpc {
     cluster: String,
     node: String,
     term: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    playback_age: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -210,6 +214,7 @@ struct Member {
     campaign_at: f64,
     boot_until: f64,
     authority: Option<(f64, State)>,
+    local_playback: Option<Session>,
     failed: bool,
 }
 
@@ -229,6 +234,13 @@ impl Member {
         self.promise.as_ref().filter(|promise| now < promise.until)
     }
 
+    fn playback_age(&self) -> Option<f64> {
+        self.local_playback
+            .as_ref()
+            .and_then(|session| session.start)
+            .map(|start| monotonic() - start)
+    }
+
     fn receive(&mut self, rpc: Rpc) -> Result<Ack> {
         let now = election_time();
         ensure!(
@@ -241,13 +253,21 @@ impl Member {
         let available = !self.failed && now >= self.boot_until;
         let promise = self.promised(now);
         let compatible = promise.is_none_or(|p| p.term == rpc.term && p.node == rpc.node);
+        let older_playback = self.playback_age().is_some_and(|age| {
+            rpc.playback_age
+                .is_none_or(|candidate| age > candidate + PLAYBACK_AGE_MARGIN)
+        });
         let accepted = available
             && match rpc.election {
-                Election::PreVote => rpc.term > self.vote.term && promise.is_none(),
+                Election::PreVote => {
+                    rpc.term > self.vote.term && promise.is_none() && !older_playback
+                }
                 Election::Vote => {
                     let already_voted =
                         rpc.term == self.vote.term && self.vote.node.as_ref() == Some(&rpc.node);
-                    if compatible && (already_voted || rpc.term > self.vote.term) {
+                    if compatible
+                        && (already_voted || (rpc.term > self.vote.term && !older_playback))
+                    {
                         if !already_voted {
                             self.persist(rpc.term, Some(rpc.node.clone()))?;
                             self.authority = None;
@@ -298,6 +318,7 @@ impl Member {
             cluster: self.signature.clone(),
             node: self.node.clone(),
             term,
+            playback_age: self.playback_age(),
         }
     }
 
@@ -440,7 +461,11 @@ fn tick(member: &Mutex<Member>, quorum: usize) -> Result<()> {
         if latest > rpc.term {
             m.persist(latest, None)?;
         } else if votes >= quorum && election_time() < started + LEASE {
-            m.authority = Some((started + LEASE, m.config.coordinator()?));
+            let mut state = m.config.coordinator()?;
+            if let Some(session) = &m.local_playback {
+                state.resume_local_playback(&m.node, session);
+            }
+            m.authority = Some((started + LEASE, state));
             println!(
                 "{}",
                 json!({"event": "coordinator_elected", "node": m.node, "term": rpc.term})
@@ -502,6 +527,22 @@ impl Route {
             duration: 0.0,
             start: None,
         })
+    }
+
+    pub(crate) fn start_local_playback(&self, session: &mut Session) -> bool {
+        let mut member = self.0.lock().unwrap();
+        if member.endpoint().is_some() {
+            return false;
+        }
+        session.start = Some(monotonic());
+        if member.config.duration == 0.0 {
+            member.local_playback = Some(session.clone());
+        }
+        true
+    }
+
+    pub(crate) fn clear_local_playback(&self) {
+        self.0.lock().unwrap().local_playback = None;
     }
 
     pub(crate) fn endpoint(&self) -> Result<(SocketAddr, u64)> {
@@ -607,6 +648,7 @@ impl Cluster {
             campaign_at: now + campaign_delay(),
             boot_until: now + PROMISE,
             authority: None,
+            local_playback: None,
             failed: false,
         }));
         let stop = Arc::new(AtomicBool::new(false));

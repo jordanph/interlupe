@@ -237,11 +237,11 @@ For the current player, the actual path is:
 5. The player submits the first selected frame; HDMI scanout and the display's
    own processing occur afterward.
 
-These milestones describe shared playback. Current multi-node elected mode can
-loop locally while a coordinator is unavailable, then reopen its backend to join
-the shared timeline. Measure power-to-local-picture and power-to-shared-picture
-separately. Moving the full media scan out of startup still requires an
-application change.
+These milestones describe a newly scheduled shared session. In indefinite
+elected mode, a Pi can start looping locally and share that running timeline
+when elected. The joining Pi prepares its backend and starts at the current
+frame. Measure power-to-local-picture and power-to-shared-picture separately.
+Moving the full media scan out of startup still requires an application change.
 
 Keep Wi-Fi/clock startup independent of Internet availability. Use an explicit
 LAN reference; configure an intentionally isolated Chrony master if required.

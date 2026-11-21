@@ -194,6 +194,9 @@ pub fn run(args: PlayerArgs) -> Result<()> {
     loop {
         let mut active_since = None;
         let result = run_session(&args, &coordinator, &mut active_since);
+        if let Coordinator::Elected(route) = &coordinator {
+            route.clear_local_playback();
+        }
         if cluster.is_some()
             && result
                 .as_ref()
@@ -287,7 +290,9 @@ fn run_session(
                     {
                         validate(&local)?;
                         backend.prepare(&local, monotonic() + args.startup_timeout)?;
-                        local.start = Some(monotonic());
+                        if !route.start_local_playback(&mut local) {
+                            return Err(CoordinatorAvailable.into());
+                        }
                         break (local, true);
                     }
                     if term.is_some()
@@ -308,12 +313,14 @@ fn run_session(
         &json!({"event": "prepared", "node": args.node, "mode": mode, "measurement": measurement, "config": config, "offset_ms": args.offset_ms, "drift_ppm": args.drift_ppm}),
     )?;
     let stop = Arc::new(AtomicBool::new(false));
+    let shared = Arc::new(AtomicBool::new(!local_playback));
     let error = Arc::new(Mutex::new(None::<anyhow::Error>));
     let worker = {
-        let (clock, sync, stop, error) = (
+        let (clock, sync, stop, shared, error) = (
             Arc::clone(&clock),
             Arc::clone(&sync),
             Arc::clone(&stop),
+            Arc::clone(&shared),
             Arc::clone(&error),
         );
         let (coordinator, node, original) =
@@ -330,8 +337,18 @@ fn run_session(
                     break;
                 }
                 match request(&coordinator, term, &query, &clock, &sync) {
+                    Ok((updated, _))
+                        if local_playback && updated.session_id == original.session_id =>
+                    {
+                        // Our coordinator is now publishing this same local timeline.
+                        shared.store(true, Ordering::Relaxed);
+                    }
                     Ok((updated, _)) if !local_playback && updated == original => {}
-                    Err(e) if retryable(&e) => continue, // Hold the last mapping during an outage.
+                    Err(e) if retryable(&e) => {
+                        if local_playback {
+                            shared.store(false, Ordering::Relaxed);
+                        }
+                    }
                     result => {
                         *error.lock().unwrap() = Some(match result {
                             Ok(_) if local_playback => CoordinatorAvailable.into(),
@@ -403,6 +420,11 @@ fn run_session(
             }
             backend.deliver(target)?;
             let oracle = monotonic(); // Measurement only; never drives frame selection.
+            let mode = if shared.load(Ordering::Relaxed) {
+                "shared"
+            } else {
+                "local"
+            };
             let (loop_number, frame) = timeline.position(target);
             delivered += 1;
             // Joining an existing timeline does not drop all frames before arrival.

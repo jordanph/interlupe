@@ -128,12 +128,12 @@ that the configured runtime still needs.
   background. A numeric local entry binds to that exact address and will
   need it configured first. Stable per-node addresses and a generated
   `/etc/hosts` file can avoid an mDNS daemon. In a two-player cluster both
-  nodes are required for shared playback. A lone node can play locally and
-  rejoin once shared coordination is available.
+  nodes are required for shared playback. For indefinite playback, a lone
+  node can loop locally and share its timeline when elected. The arriving node
+  joins at the running frame.
 - Measure first local HDMI picture and first synchronized HDMI picture
   separately. Media parsing/validation and hardware preroll can hold up both.
-  The elected or external coordinator also adds readiness and scheduled-start
-  delays before shared playback.
+  Newly scheduled sessions also incur readiness and scheduled-start delays.
 
 [Current cluster behavior and options](rust.md#elected-coordinator).
 
