@@ -51,9 +51,10 @@ under `/data` at runtime.
 | `node` | One line with the player ID, such as `player-a`. |
 | `media/loop.mp4` | The node's aligned H.264 MP4 clip. The repository's `media/player-a.mp4` fixture is 90 frames at 30 fps. |
 | `cluster.json` or `coordinator` | An elected-cluster configuration, or one line such as `192.0.2.10:9400` using your external coordinator's actual address. The cluster file takes precedence. |
-| `wpa_supplicant.conf` | Your Wi-Fi country, SSID and credentials. Set permissions to `0600` and ownership to root. Omit this file for a standalone no-network playback test. |
+| `wpa_supplicant.conf` | Your Wi-Fi country, SSID and credentials. Set permissions to `0600` and ownership to root. |
+| `ethernet` | Empty file that selects Ethernet and runs DHCP on the first detected Ethernet interface. Use the Pi 4 Ethernet port or a supported USB adapter on the Zero 2 W. Leave both network files absent for offline playback. |
 | `authorized_keys` | Optional OpenSSH public keys, one per line. With this file present, the first boot creates a persistent host key and starts key-only SSH as `player`. |
-| `hostname` and `hosts` | Optional local hostname and additional IPv4 hosts file entries. The image uses DHCP and resolves `.local` names over mDNS on Wi-Fi. Use fixed DHCP leases and hosts entries if you need static addressing. |
+| `hostname` and `hosts` | Optional local hostname and additional IPv4 hosts file entries. The image uses DHCP and resolves `.local` names over mDNS on Wi-Fi and Ethernet. Use fixed DHCP leases and hosts entries if you need static addressing. |
 
 For a single-board test without a separate coordinator, use this
 `cluster.json`, put `player-a` in `node`, and connect HDMI before boot.

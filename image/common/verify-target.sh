@@ -30,7 +30,7 @@ for path in \
     /usr/sbin/fbset /sbin/fbsplash /etc/init.d/S12boot-splash \
     /usr/share/video-sync/boot-splash.ppm.gz \
     /usr/sbin/wpa_supplicant /usr/sbin/sshd /usr/bin/rsync /usr/bin/ssh-keygen \
-    /usr/sbin/avahi-daemon /usr/lib/libnss_mdns4_minimal.so.2 \
+    /sbin/ip /sbin/udhcpc /usr/sbin/avahi-daemon /usr/lib/libnss_mdns4_minimal.so.2 \
     /lib/firmware/regulatory.db /lib/firmware/regulatory.db.p7s \
     /usr/libexec/gstreamer-1.0/gst-plugin-scanner \
     /usr/lib/gstreamer-1.0/libgstcoreelements.so \
@@ -50,10 +50,15 @@ grep -Eq '^hosts:.*mdns4_minimal' "$target/etc/nsswitch.conf"
 readelf -l "$target/usr/bin/video-sync" |
     grep -Fq 'Requesting program interpreter: /lib/ld-linux-armhf.so.3'
 
-# The decoder and wireless driver must be available to coldplug.
-for module in bcm2835-codec brcmfmac vc4; do
+# The decoder and network drivers must be available to coldplug.
+for module in bcm2835-codec brcmfmac vc4 r8152 asix ax88179_178a; do
     if ! find "$target/lib/modules" -name "$module.ko*" -print -quit | grep -q .; then
         echo "Missing $board kernel module: $module" >&2
         exit 1
     fi
 done
+
+if [ "$board" = pi4 ] && ! grep -Eq '/genet/genet\.ko$' "$target"/lib/modules/*/modules.builtin; then
+    echo "Missing $board built-in Ethernet driver: bcmgenet" >&2
+    exit 1
+fi

@@ -1,4 +1,4 @@
-import { Check, FileVideo, Folder, HardDrive, Wifi } from "lucide-react"
+import { Check, FileVideo, Folder, HardDrive, Network } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -72,37 +72,43 @@ export function PlayersStep({ players, updateCount, updatePlayer, chooseVideo })
   )
 }
 
-export function WifiStep({ wifi, single, change }) {
+export function NetworkStep({ mode, setConnection, wifi, changeWifi }) {
   return (
     <Card className="shadow-none">
       <CardContent className="space-y-5">
-        {single && (
-          <div className="flex items-center gap-2">
-            <Checkbox id="offline" checked={wifi.offline} onCheckedChange={(offline) => change({ offline })} />
-            <Label htmlFor="offline">Play offline</Label>
-          </div>
-        )}
-        {wifi.offline ? <p className="text-sm text-muted-foreground">This player will loop its video without Wi-Fi.</p> : (
+        <div className="grid gap-2">
+          <Label htmlFor="connection">Connection type</Label>
+          <NativeSelect id="connection" value={mode} onChange={(event) => setConnection(event.target.value)}>
+            <NativeSelectOption value="wifi">Wi-Fi</NativeSelectOption>
+            <NativeSelectOption value="ethernet">Ethernet</NativeSelectOption>
+          </NativeSelect>
+        </div>
+        {mode === "ethernet" ? (
+          <p className="text-sm text-muted-foreground">
+            Connect each Pi to the same local network with DHCP. Zero 2 W players need a USB Ethernet adapter.
+          </p>
+        ) : (
           <>
+            <p className="text-sm text-muted-foreground">Use the same 2.4 GHz WPA2 Personal network for every player.</p>
             <div className="grid gap-4 min-[790px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_6rem]">
               <div className="grid gap-2">
                 <Label htmlFor="ssid">Network name</Label>
                 <Input id="ssid" placeholder="Wi-Fi SSID" autoComplete="off" required value={wifi.ssid}
-                  onChange={(event) => change({ ssid: event.target.value })} />
+                  onChange={(event) => changeWifi({ ssid: event.target.value })} />
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="password">Password</Label>
                 <Input id="password" type="password" autoComplete="off" required value={wifi.password}
-                  onChange={(event) => change({ password: event.target.value })} />
+                  onChange={(event) => changeWifi({ password: event.target.value })} />
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="country">Country</Label>
                 <Input id="country" placeholder="e.g. AU" autoComplete="off" maxLength={2} required value={wifi.country}
-                  onChange={(event) => change({ country: event.target.value.toUpperCase() })} />
+                  onChange={(event) => changeWifi({ country: event.target.value.toUpperCase() })} />
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <Checkbox id="hidden-network" checked={wifi.hidden} onCheckedChange={(hidden) => change({ hidden })} />
+              <Checkbox id="hidden-network" checked={wifi.hidden} onCheckedChange={(hidden) => changeWifi({ hidden })} />
               <Label htmlFor="hidden-network">Hidden network</Label>
             </div>
           </>
@@ -139,7 +145,7 @@ export function FilesStep({ requiredBoards, baseImages, destination, chooseBase,
   )
 }
 
-export function ReviewStep({ players, wifi, requiredBoards, baseImages, destination, result }) {
+export function ReviewStep({ players, mode, wifi, requiredBoards, baseImages, destination, result }) {
   if (result) {
     return (
       <Card className="shadow-none">
@@ -153,13 +159,13 @@ export function ReviewStep({ players, wifi, requiredBoards, baseImages, destinat
               <li key={image.filename} className="py-2 text-sm wrap-anywhere">
                 <p className="font-medium">{image.filename}</p>
                 <p className="text-muted-foreground">
-                  {boards[image.board]} · {image.hostname} · {(image.bytes / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 1 })} MiB
+                  {boards[image.board]}{image.hostname && ` · ${image.hostname}`} · {(image.bytes / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 1 })} MiB
                 </p>
               </li>
             ))}
           </ul>
           <p className="text-sm text-muted-foreground">
-            Flash each image to a separate card.{!wifi.offline && " The exported images contain the Wi-Fi access key."}
+            Flash each image to a separate card.{mode === "wifi" && " The exported images contain the Wi-Fi access key."}
           </p>
         </CardContent>
       </Card>
@@ -181,9 +187,10 @@ export function ReviewStep({ players, wifi, requiredBoards, baseImages, destinat
         </CardContent>
       </Card>
       <Card className="gap-2 py-4 shadow-none">
-        <CardHeader className="px-4"><CardTitle className="flex items-center gap-2 text-sm"><Wifi aria-hidden="true" className="size-4" /> Wi-Fi</CardTitle></CardHeader>
+        <CardHeader className="px-4"><CardTitle className="flex items-center gap-2 text-sm"><Network aria-hidden="true" className="size-4" /> Network</CardTitle></CardHeader>
         <CardContent className="px-4 text-sm wrap-anywhere text-muted-foreground">
-          {wifi.offline ? "Offline playback" : `${wifi.ssid} · ${wifi.country}${wifi.hidden ? " · Hidden network" : ""}`}
+          {mode === "offline" ? "Offline playback" : mode === "ethernet" ? "Ethernet · DHCP"
+            : `Wi-Fi · ${wifi.ssid} · ${wifi.country}${wifi.hidden ? " · Hidden network" : ""}`}
         </CardContent>
       </Card>
       <Card className="gap-3 py-4 shadow-none">

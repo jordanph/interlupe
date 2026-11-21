@@ -4,11 +4,11 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
-import { FilesStep, PlayersStep, ReviewStep, WifiStep, boards } from "./steps"
+import { FilesStep, NetworkStep, PlayersStep, ReviewStep, boards } from "./steps"
 
 const steps = [
   { label: "Players", title: "Players and videos", description: "Assign a Raspberry Pi and an aligned H.264 MP4 to each player." },
-  { label: "Wi-Fi", title: "Wi-Fi network", description: "Connect the players to the same 2.4 GHz WPA2 Personal network." },
+  { label: "Network", title: "Network connection", description: "Choose how the players will connect to the same local network." },
   { label: "Image files", title: "Image files", description: "Choose a Buildroot base image for each Pi model and a folder for the exports." },
   { label: "Review", title: "Review setup", description: "Check the configuration before creating one SD card image per player." },
 ]
@@ -34,7 +34,6 @@ function validatePlayers(players) {
 }
 
 function validateWifi(wifi) {
-  if (wifi.offline) return
   if (byteLength(wifi.ssid) < 1 || byteLength(wifi.ssid) > 32) return "Enter a Wi-Fi network name of 1–32 bytes."
   if (!/^[a-z]{2}$/i.test(wifi.country.trim())) return "Enter a two-letter country code, such as AU."
   const length = byteLength(wifi.password)
@@ -47,7 +46,8 @@ export function Installer() {
   const [step, setStep] = useState(0)
   const [furthest, setFurthest] = useState(0)
   const [players, setPlayers] = useState(() => [newPlayer(0, 0), newPlayer(1, 1)])
-  const [wifi, setWifi] = useState({ ssid: "", password: "", country: "", hidden: false, offline: false })
+  const [connection, setConnection] = useState("wifi")
+  const [wifi, setWifi] = useState({ ssid: "", password: "", country: "", hidden: false })
   const [baseImages, setBaseImages] = useState({})
   const [destination, setDestination] = useState("")
   const [validationShown, setValidationShown] = useState(false)
@@ -65,7 +65,10 @@ export function Installer() {
   const filesError = missingBase
     ? `Choose the ${boards[missingBase]} base image.`
     : !destination ? "Choose an export folder." : undefined
-  const validation = [validatePlayers(players), validateWifi(wifi), filesError]
+  const mode = players.length === 1 ? "offline" : connection
+  const visibleSteps = mode === "offline" ? [0, 2, 3] : [0, 1, 2, 3]
+  const position = visibleSteps.indexOf(step)
+  const validation = [validatePlayers(players), mode === "wifi" ? validateWifi(wifi) : undefined, filesError]
   const firstInvalid = validation.findIndex(Boolean)
   const editLimit = result || firstInvalid === -1 ? 3 : firstInvalid
   const checking = players.some((player) => player.checking)
@@ -86,7 +89,6 @@ export function Installer() {
     const next = players.slice(0, count)
     while (next.length < count) next.push(newPlayer(nextPlayerId.current++, next.length))
     setPlayers(next)
-    if (count !== 1) setWifi((current) => ({ ...current, offline: false }))
   }
 
   function updatePlayer(id, changes) {
@@ -139,7 +141,7 @@ export function Installer() {
     if (exportBusy.current || dialogBusy.current || result) return
     if (step < 3) {
       if (validation[step]) setValidationShown(true)
-      else navigate(step + 1)
+      else navigate(visibleSteps[position + 1])
       return
     }
     if (firstInvalid !== -1) {
@@ -147,11 +149,10 @@ export function Installer() {
       return
     }
 
-    const { offline, ...network } = wifi
     const request = {
       baseImages, destination,
       players: players.map(({ name, board, video }) => ({ name, board, video })),
-      wifi: offline ? null : network,
+      network: mode === "wifi" ? { mode, ...wifi } : { mode },
     }
     exportBusy.current = true
     setExporting(true)
@@ -187,8 +188,8 @@ export function Installer() {
         </div>
         <nav aria-label="Setup steps">
           <ol className="relative space-y-1 before:absolute before:inset-y-5 before:left-5 before:w-px before:bg-sidebar-border">
-            {steps.map(({ label }, index) => (
-              <li key={label}>
+            {visibleSteps.map((index, number) => (
+              <li key={steps[index].label}>
                 <Button
                   type="button"
                   variant="ghost"
@@ -201,9 +202,9 @@ export function Installer() {
                     "grid size-6 shrink-0 place-items-center rounded-full border border-sidebar-border bg-sidebar text-xs",
                     step === index && "border-transparent bg-sidebar-primary text-sidebar-primary-foreground",
                   )} aria-hidden="true">
-                    {index < step ? <Check className="size-3.5" /> : index + 1}
+                    {index < step ? <Check className="size-3.5" /> : number + 1}
                   </span>
-                  {label}
+                  {steps[index].label}
                 </Button>
               </li>
             ))}
@@ -222,9 +223,9 @@ export function Installer() {
                 {!result && <p className="mt-2 text-sm text-muted-foreground">{steps[step].description}</p>}
               </header>
               {step === 0 && <PlayersStep {...{ players, updateCount, updatePlayer, chooseVideo }} />}
-              {step === 1 && <WifiStep wifi={wifi} single={players.length === 1} change={(changes) => setWifi((current) => ({ ...current, ...changes }))} />}
+              {step === 1 && <NetworkStep mode={mode} setConnection={setConnection} wifi={wifi} changeWifi={(changes) => setWifi((current) => ({ ...current, ...changes }))} />}
               {step === 2 && <FilesStep {...{ requiredBoards, baseImages, destination, chooseBase, chooseDestination }} />}
-              {step === 3 && <ReviewStep {...{ players, wifi, requiredBoards, baseImages, destination, result }} />}
+              {step === 3 && <ReviewStep {...{ players, mode, wifi, requiredBoards, baseImages, destination, result }} />}
             </div>
           </div>
           <footer className="shrink-0 border-t bg-background">
@@ -236,7 +237,7 @@ export function Installer() {
                 </Alert>
               )}
               <div className="flex min-h-9 items-center gap-2">
-                {step > 0 && <Button type="button" variant="outline" disabled={exporting} onClick={() => navigate(step - 1)}>
+                {step > 0 && <Button type="button" variant="outline" disabled={exporting} onClick={() => navigate(visibleSteps[position - 1])}>
                   <ArrowLeft aria-hidden="true" /> Back
                 </Button>}
                 <p className="min-w-0 flex-1 text-sm text-muted-foreground" role="status">{progress}</p>

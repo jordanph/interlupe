@@ -112,6 +112,17 @@ impl Base {
         })
     }
 
+    pub fn supports_ethernet(&mut self) -> Result<bool> {
+        let system_start = u32::from_le_bytes(self.mbr[470..474].try_into()?);
+        // The Buildroot system volume label identifies bases with wired provisioning.
+        self.file.seek(SeekFrom::Start(
+            u64::from(system_start) * SECTOR + 1024 + 120,
+        ))?;
+        let mut label = [0; 16];
+        self.file.read_exact(&mut label)?;
+        Ok(&label == b"vs-ethernet\0\0\0\0\0")
+    }
+
     pub fn write(&mut self, data: &File, path: &Path) -> Result<u64> {
         let data_size = data.metadata()?.len();
         ensure!(data_size.is_multiple_of(SECTOR), "unaligned data partition");

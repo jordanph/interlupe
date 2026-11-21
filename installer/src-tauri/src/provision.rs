@@ -21,7 +21,15 @@ pub struct ExportRequest {
     base_images: BTreeMap<Board, PathBuf>,
     destination: PathBuf,
     players: Vec<Player>,
-    wifi: Option<Wifi>,
+    network: Network,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+enum Network {
+    Offline,
+    Ethernet,
+    Wifi(Wifi),
 }
 
 #[derive(Deserialize)]
@@ -59,7 +67,7 @@ pub struct ExportResult {
 struct ExportedImage {
     name: String,
     board: Board,
-    hostname: String,
+    hostname: Option<String>,
     filename: String,
     bytes: u64,
     sha256: String,
@@ -141,11 +149,16 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
         (1..=16).contains(&request.players.len()),
         "choose 1–16 players"
     );
+    let offline = matches!(request.network, Network::Offline);
+    let ethernet = matches!(request.network, Network::Ethernet);
     ensure!(
-        request.wifi.is_some() || request.players.len() == 1,
-        "configure Wi-Fi for a multi-player installation"
+        !offline || request.players.len() == 1,
+        "choose Wi-Fi or Ethernet for multiple players"
     );
-    let wifi = request.wifi.as_ref().map(Wifi::config).transpose()?;
+    let wifi = match &request.network {
+        Network::Wifi(wifi) => Some(wifi.config()?),
+        _ => None,
+    };
     let mut names = BTreeSet::new();
     for player in &request.players {
         ensure!(
@@ -170,8 +183,13 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
             .get(&board)
             .with_context(|| format!("choose a base image for {}", board.label()))?;
         progress(format!("Checking the {} base image…", board.label()));
-        let base = Base::open(path, board)
+        let mut base = Base::open(path, board)
             .with_context(|| format!("check {} base image", board.label()))?;
+        ensure!(
+            !ethernet || base.supports_ethernet()?,
+            "rebuild the {} base image for Ethernet support",
+            board.label()
+        );
         bases.insert(board, base);
     }
 
@@ -183,7 +201,11 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
         .map(|player| {
             (
                 player.name.as_str(),
-                format!("{}-{suffix}.local:9401", player.name),
+                if offline {
+                    "127.0.0.1:9401".to_owned()
+                } else {
+                    format!("{}-{suffix}.local:9401", player.name)
+                },
             )
         })
         .collect();
@@ -231,6 +253,9 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
         fs::write(content.join("cluster.json"), &cluster)?;
         fs::write(content.join("node"), format!("{}\n", player.name))?;
         fs::write(content.join("hostname"), format!("{hostname}\n"))?;
+        if ethernet {
+            File::create(content.join("ethernet"))?;
+        }
         if let Some(config) = &wifi {
             OpenOptions::new()
                 .write(true)
@@ -253,7 +278,7 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
         images.push(ExportedImage {
             name: player.name.clone(),
             board: player.board,
-            hostname: format!("{hostname}.local"),
+            hostname: (!offline).then(|| format!("{hostname}.local")),
             filename,
             bytes,
             sha256: image::sha256(&File::open(path)?)?,
@@ -320,7 +345,22 @@ mod tests {
     #[ignore = "requires generated media, an installer base, ffprobe, and e2fsprogs"]
     fn exports_and_inspects_two_bootable_images() -> Result<()> {
         let zero = fixture_base("VIDEO_SYNC_TEST_BASE")?;
-        verify_exports(BTreeMap::from([(Board::Zero2w, zero)]), [Board::Zero2w; 2])
+        verify_exports(
+            BTreeMap::from([(Board::Zero2w, zero)]),
+            &[Board::Zero2w; 2],
+            test_wifi(),
+        )
+    }
+
+    #[test]
+    #[ignore = "requires generated media, an installer base, ffprobe, and e2fsprogs"]
+    fn exports_an_offline_player() -> Result<()> {
+        let zero = fixture_base("VIDEO_SYNC_TEST_BASE")?;
+        verify_exports(
+            BTreeMap::from([(Board::Zero2w, zero)]),
+            &[Board::Zero2w],
+            Network::Offline,
+        )
     }
 
     #[test]
@@ -334,10 +374,10 @@ mod tests {
                 .context("accepted the wrong image")?;
             assert!(error.to_string().contains("base for"), "{error:#}");
         }
-        verify_exports(
-            BTreeMap::from([(Board::Zero2w, zero), (Board::Pi4, pi4)]),
-            [Board::Zero2w, Board::Pi4],
-        )
+        let bases = BTreeMap::from([(Board::Zero2w, zero), (Board::Pi4, pi4)]);
+        let boards = [Board::Zero2w, Board::Pi4];
+        verify_exports(bases.clone(), &boards, test_wifi())?;
+        verify_exports(bases, &boards, Network::Ethernet)
     }
 
     fn fixture_base(variable: &str) -> Result<PathBuf> {
@@ -346,28 +386,38 @@ mod tests {
             .with_context(|| format!("set {variable} to the matching sdcard.img"))
     }
 
-    fn verify_exports(base_images: BTreeMap<Board, PathBuf>, boards: [Board; 2]) -> Result<()> {
+    fn test_wifi() -> Network {
+        Network::Wifi(Wifi {
+            country: "AU".into(),
+            ssid: "IEEE".into(),
+            password: "password".into(),
+            hidden: false,
+        })
+    }
+
+    fn verify_exports(
+        base_images: BTreeMap<Board, PathBuf>,
+        boards: &[Board],
+        network: Network,
+    ) -> Result<()> {
         let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media");
         let destination = tempfile::tempdir()?;
         let players = ["a", "b"]
             .into_iter()
-            .zip(boards)
+            .zip(boards.iter().copied())
             .map(|(id, board)| Player {
                 name: format!("video-{id}"),
                 board,
                 video: media.join(format!("player-{id}.mp4")),
             })
             .collect();
+        let wifi = matches!(network, Network::Wifi(_));
+        let ethernet = matches!(network, Network::Ethernet);
         let result = export(
             ExportRequest {
                 base_images,
                 destination: destination.path().into(),
-                wifi: Some(Wifi {
-                    country: "AU".into(),
-                    ssid: "IEEE".into(),
-                    password: "password".into(),
-                    hidden: false,
-                }),
+                network,
                 players,
             },
             |_| {},
@@ -375,7 +425,7 @@ mod tests {
 
         assert_eq!(
             (result.frames, result.fps, result.images.len()),
-            (90, 30, 2)
+            (90, 30, boards.len())
         );
         let debugfs = image::find_tool("debugfs", "brew install e2fsprogs")?;
         let mut configs = Vec::new();
@@ -420,19 +470,8 @@ mod tests {
                 String::from_utf8(inspect_inode("cat /node")?)?.trim(),
                 exported.name
             );
-            assert_eq!(
-                String::from_utf8(inspect_inode("cat /hostname")?)?.trim(),
-                exported.hostname.trim_end_matches(".local")
-            );
-            let wifi = String::from_utf8(inspect_inode("stat /wpa_supplicant.conf")?)?;
-            assert!(wifi.contains("Mode:  0600"), "{wifi}");
-            assert!(
-                wifi.split_whitespace()
-                    .collect::<Vec<_>>()
-                    .windows(4)
-                    .any(|fields| fields == ["User:", "0", "Group:", "0"]),
-                "{wifi}"
-            );
+            let hostname = String::from_utf8(inspect_inode("cat /hostname")?)?;
+            assert_matches_network_files(&inspect_inode, wifi, ethernet)?;
             let id = ["a", "b"][index];
             data.write_all(&inspect_inode("cat /media/loop.mp4")?)?;
             data.rewind()?;
@@ -442,14 +481,42 @@ mod tests {
             );
             let cluster: serde_json::Value =
                 serde_json::from_slice(&inspect_inode("cat /cluster.json")?)?;
-            assert_eq!(
-                cluster["peers"][&exported.name],
-                format!("{}:9401", exported.hostname)
-            );
+            let peer = if wifi || ethernet {
+                let hostname = format!("{}.local", hostname.trim());
+                assert_eq!(exported.hostname.as_deref(), Some(hostname.as_str()));
+                format!("{hostname}:9401")
+            } else {
+                assert!(exported.hostname.is_none());
+                "127.0.0.1:9401".to_owned()
+            };
+            assert_eq!(cluster["peers"][&exported.name], peer);
             configs.push(cluster);
         }
-        assert_eq!(configs[0], configs[1]);
+        assert!(configs.iter().all(|config| config == &configs[0]));
         assert!(result.directory.join("SHA256SUMS").is_file());
+        Ok(())
+    }
+
+    fn assert_matches_network_files(
+        inspect_inode: &impl Fn(&str) -> Result<Vec<u8>>,
+        wifi: bool,
+        ethernet: bool,
+    ) -> Result<()> {
+        let files = String::from_utf8(inspect_inode("ls -p /")?)?;
+        assert_eq!(files.contains("/ethernet/"), ethernet, "{files}");
+        assert_eq!(files.contains("/wpa_supplicant.conf/"), wifi, "{files}");
+        if wifi {
+            let config = String::from_utf8(inspect_inode("stat /wpa_supplicant.conf")?)?;
+            assert!(config.contains("Mode:  0600"), "{config}");
+            assert!(
+                config
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .windows(4)
+                    .any(|fields| fields == ["User:", "0", "Group:", "0"]),
+                "{config}"
+            );
+        }
         Ok(())
     }
 }
