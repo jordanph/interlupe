@@ -124,10 +124,7 @@ impl Ext4 {
         workspace: &Path,
     ) -> Result<NamedTempFile> {
         // Allow for the ext4 journal, metadata and a little writable state on the Pi.
-        let size = (video_size + video_size / 20 + 64 * MIB)
-            .div_ceil(MIB)
-            .max(512)
-            * MIB;
+        let size = (video_size + video_size / 20 + 64 * MIB).div_ceil(MIB) * MIB;
         ensure!(
             size / SECTOR <= u64::from(u32::MAX) - 1024 * 1024,
             "video is too large"

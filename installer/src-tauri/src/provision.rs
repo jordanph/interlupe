@@ -345,6 +345,10 @@ mod tests {
             image.read_exact(&mut mbr)?;
             let start = u32::from_le_bytes(mbr[486..490].try_into()?) as u64 * 512;
             let length = u32::from_le_bytes(mbr[490..494].try_into()?) as u64 * 512;
+            assert!(
+                length < 512 * 1024 * 1024,
+                "fixture should fit below the old minimum"
+            );
             assert_eq!(start + length, exported.bytes);
             image.seek(SeekFrom::Start(start))?;
             let mut data = tempfile::tempfile_in(destination.path())?;
