@@ -4,7 +4,7 @@ The macOS app builds one SD card image per player from Raspberry Pi Zero 2 W and
 
 ## Build and run
 
-Install the Xcode command line tools, Rust and Node.js (20.19+ on Node 20, or 22.12+). The installed app uses FFmpeg and e2fsprogs locally. With Homebrew:
+The installer is a native macOS app built with GPUI. Install Rust and the Xcode command line tools. Install the tools the app uses to inspect MP4s and build ext4 partitions.
 
 ```sh
 brew install ffmpeg e2fsprogs
@@ -15,21 +15,25 @@ From the repository root, build the bases for the models you use with Docker. Ke
 ```sh
 make boot-image
 make boot-image-pi4
-cd installer
-npm ci
-npm run tauri build
-open 'src-tauri/target/release/bundle/macos/Video Sync Installer.app'
 ```
 
-For local development, run `npm run tauri dev` from `installer/`. This builds the shadcn frontend and opens it in Tauri. Run `npm run build` before invoking Cargo directly. The macOS bundle expects the tools on PATH or in the standard Homebrew locations for Apple Silicon and Intel.
+Run the development app or build a locally signed macOS bundle from the repository root.
 
-To exercise offline, Wi-Fi and mixed-board Ethernet exports, rebuild both bases, build the frontend with `npm --prefix installer run build`, then run from the repository root:
+```sh
+cargo run --locked --manifest-path installer/Cargo.toml
+./installer/bundle.sh
+open 'installer/target/release/bundle/Video Sync Installer.app'
+```
+
+The app finds FFmpeg and e2fsprogs on PATH or in the standard Homebrew locations for Apple Silicon and Intel. VoiceOver support in the installer currently covers the native file dialogs.
+
+To exercise offline, Wi-Fi and mixed-board Ethernet exports, rebuild both bases, generate the test videos with `make fixtures`, then run from the repository root.
 
 ```sh
 PATH="$(brew --prefix e2fsprogs)/sbin:$PATH" \
   VIDEO_SYNC_TEST_BASE="$PWD/artifacts/boot-image/sdcard.img" \
   VIDEO_SYNC_TEST_PI4_BASE="$PWD/artifacts/boot-image/pi4/sdcard.img" \
-  cargo test --manifest-path installer/src-tauri/Cargo.toml -- --include-ignored
+  cargo test --locked --manifest-path installer/Cargo.toml -- --include-ignored --test-threads=1
 ```
 
 ## Prepare a set of cards

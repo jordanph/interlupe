@@ -6,7 +6,8 @@ artifacts/*
 media/*.mp4
 /target/
 
-# Generated dependencies, schemas, and macOS bundles
+# Installer build outputs and old local web builds
+/installer/target/
 /installer/node_modules/
 /installer/dist/
 /installer/src-tauri/target/

@@ -7,7 +7,6 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
@@ -15,15 +14,14 @@ const SECTOR: u64 = 512;
 const DATA_ENTRY: usize = 446 + 2 * 16;
 const MIB: u64 = 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Board {
     Zero2w,
     Pi4,
 }
 
 impl Board {
-    const ALL: [Self; 2] = [Self::Zero2w, Self::Pi4];
+    pub const ALL: [Self; 2] = [Self::Zero2w, Self::Pi4];
 
     pub fn label(self) -> &'static str {
         match self {

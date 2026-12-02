@@ -8,69 +8,59 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use pbkdf2::pbkdf2_hmac;
-use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use uuid::Uuid;
 use video_sync::{clock::monotonic, media};
 
 use crate::image::{self, Base, Board, Ext4};
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ExportRequest {
-    base_images: BTreeMap<Board, PathBuf>,
-    destination: PathBuf,
-    players: Vec<Player>,
-    network: Network,
+    pub base_images: BTreeMap<Board, PathBuf>,
+    pub destination: PathBuf,
+    pub players: Vec<Player>,
+    pub network: Network,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "mode", rename_all = "lowercase")]
-enum Network {
+pub enum Network {
     Offline,
     Ethernet,
     Wifi(Wifi),
 }
 
-#[derive(Deserialize)]
-struct Player {
-    name: String,
-    board: Board,
-    video: PathBuf,
+pub struct Player {
+    pub name: String,
+    pub board: Board,
+    pub video: PathBuf,
 }
 
-#[derive(Deserialize)]
-struct Wifi {
-    country: String,
-    ssid: String,
-    password: String,
-    hidden: bool,
+pub struct Wifi {
+    pub country: String,
+    pub ssid: String,
+    pub password: String,
+    pub hidden: bool,
 }
 
-#[derive(Serialize)]
 pub struct Clip {
-    fps: u32,
-    frames: u32,
-    width: u32,
-    height: u32,
+    pub fps: u32,
+    pub frames: u32,
+    pub width: u32,
+    pub height: u32,
 }
 
-#[derive(Serialize)]
 pub struct ExportResult {
-    directory: PathBuf,
-    frames: u32,
-    fps: u32,
-    images: Vec<ExportedImage>,
+    pub directory: PathBuf,
+    pub frames: u32,
+    pub fps: u32,
+    pub images: Vec<ExportedImage>,
 }
 
-#[derive(Serialize)]
-struct ExportedImage {
-    name: String,
-    board: Board,
-    hostname: Option<String>,
-    filename: String,
-    bytes: u64,
-    sha256: String,
+pub struct ExportedImage {
+    pub name: String,
+    pub board: Board,
+    pub hostname: Option<String>,
+    pub filename: String,
+    pub bytes: u64,
+    pub sha256: String,
 }
 
 pub fn inspect_clip(path: &Path) -> Result<Clip> {
@@ -90,25 +80,33 @@ fn inspect(ffprobe: &Path, path: &Path) -> Result<Clip> {
 }
 
 impl Wifi {
-    fn config(&self) -> Result<String> {
-        let country = self.country.trim().to_ascii_uppercase();
+    pub fn validate(&self) -> Result<()> {
+        let country = self.country.trim();
         ensure!(
-            country.len() == 2 && country.bytes().all(|byte| byte.is_ascii_uppercase()),
+            country.len() == 2 && country.bytes().all(|byte| byte.is_ascii_alphabetic()),
             "enter a two-letter Wi-Fi country code, such as AU"
         );
         ensure!(
             (1..=32).contains(&self.ssid.len()),
             "Wi-Fi name must be 1–32 bytes"
         );
-        let key = if self.password.len() == 64
-            && self.password.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
+        ensure!(
+            (8..=63).contains(&self.password.len()) || self.has_hex_key(),
+            "WPA2 requires an 8–63 byte password or a 64-digit hex key"
+        );
+        Ok(())
+    }
+
+    fn has_hex_key(&self) -> bool {
+        self.password.len() == 64 && self.password.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }
+
+    fn config(&self) -> Result<String> {
+        self.validate()?;
+        let country = self.country.trim().to_ascii_uppercase();
+        let key = if self.has_hex_key() {
             self.password.to_ascii_lowercase()
         } else {
-            ensure!(
-                (8..=63).contains(&self.password.len()),
-                "WPA2 requires an 8–63 byte password or a 64-digit hex key"
-            );
             let mut key = [0; 32];
             pbkdf2_hmac::<Sha1>(
                 self.password.as_bytes(),
@@ -135,7 +133,7 @@ fn hex(bytes: &[u8]) -> String {
     result
 }
 
-fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     (1..=50).contains(&name.len())
         && name
             .bytes()
@@ -400,7 +398,7 @@ mod tests {
         boards: &[Board],
         network: Network,
     ) -> Result<()> {
-        let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media");
+        let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("../media");
         let destination = tempfile::tempdir()?;
         let players = ["a", "b"]
             .into_iter()

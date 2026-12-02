@@ -1,0 +1,423 @@
+mod view;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+
+use gpui::{App, AppContext, Context, Entity, ScrollHandle, Window, point, px};
+use gpui_component::input::{InputEvent, InputState};
+
+use crate::{
+    image::Board,
+    provision::{self, Clip, ExportRequest, ExportResult, Network, Player, Wifi},
+};
+
+const MAX_PLAYERS: usize = 16;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Step {
+    Players,
+    Network,
+    Files,
+    Review,
+}
+
+struct PlayerDraft {
+    id: usize,
+    name: Entity<InputState>,
+    board: Board,
+    video: Option<Video>,
+}
+
+struct Video {
+    path: PathBuf,
+    check: ClipCheck,
+}
+
+enum ClipCheck {
+    Checking,
+    Ready(Clip),
+    Failed(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Connection {
+    Wifi,
+    Ethernet,
+}
+
+#[derive(Clone, Copy)]
+enum Picker {
+    Video(usize),
+    Base(Board),
+    Destination,
+}
+
+pub struct Wizard {
+    step: Step,
+    furthest: Step,
+    players: Vec<PlayerDraft>,
+    next_id: usize,
+    connection: Connection,
+    ssid: Entity<InputState>,
+    password: Entity<InputState>,
+    country: Entity<InputState>,
+    hidden: bool,
+    bases: BTreeMap<Board, PathBuf>,
+    destination: Option<PathBuf>,
+    scroll: ScrollHandle,
+    dialog_open: bool,
+    show_validation: bool,
+    progress: Option<String>,
+    error: Option<String>,
+    result: Option<ExportResult>,
+}
+
+impl Wizard {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut wizard = Self {
+            step: Step::Players,
+            furthest: Step::Players,
+            players: Vec::new(),
+            next_id: 0,
+            connection: Connection::Wifi,
+            ssid: Self::input(window, cx, |input| input.placeholder("Wi-Fi SSID")),
+            password: Self::password_input(window, cx),
+            country: Self::input(window, cx, |input| {
+                input
+                    .placeholder("e.g. AU")
+                    .validate(|text, _| text.chars().count() <= 2)
+            }),
+            hidden: false,
+            bases: BTreeMap::new(),
+            destination: None,
+            scroll: ScrollHandle::new(),
+            dialog_open: false,
+            show_validation: false,
+            progress: None,
+            error: None,
+            result: None,
+        };
+        wizard.add_player(window, cx);
+        wizard.add_player(window, cx);
+        wizard
+    }
+
+    fn input(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        configure: impl FnOnce(InputState) -> InputState,
+    ) -> Entity<InputState> {
+        let input = cx.new(|cx| configure(InputState::new(window, cx)));
+        cx.subscribe_in(&input, window, |wizard, _, event, window, cx| match event {
+            InputEvent::Change => cx.notify(),
+            InputEvent::PressEnter { secondary: false } => wizard.submit(window, cx),
+            _ => {}
+        })
+        .detach();
+        input
+    }
+
+    fn password_input(window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        Self::input(window, cx, |input| input.masked(true))
+    }
+
+    pub fn busy(&self) -> bool {
+        self.dialog_open || self.progress.is_some()
+    }
+
+    fn add_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.players.len() == MAX_PLAYERS {
+            return;
+        }
+        let name = format!("video-{}", (b'a' + self.players.len() as u8) as char);
+        self.players.push(PlayerDraft {
+            id: self.next_id,
+            name: Self::input(window, cx, |input| {
+                input
+                    .default_value(name)
+                    .validate(|text, _| text.chars().count() <= 50)
+            }),
+            board: Board::Zero2w,
+            video: None,
+        });
+        self.next_id += 1;
+        cx.notify();
+    }
+
+    fn remove_player(&mut self, cx: &mut Context<Self>) {
+        if self.players.len() > 1 {
+            self.players.pop();
+            cx.notify();
+        }
+    }
+
+    fn steps(&self) -> &'static [Step] {
+        if self.players.len() == 1 {
+            &[Step::Players, Step::Files, Step::Review]
+        } else {
+            &[Step::Players, Step::Network, Step::Files, Step::Review]
+        }
+    }
+
+    fn wifi(&self, cx: &App) -> Wifi {
+        Wifi {
+            country: self.country.read(cx).value().to_string(),
+            ssid: self.ssid.read(cx).value().to_string(),
+            password: self.password.read(cx).value().to_string(),
+            hidden: self.hidden,
+        }
+    }
+
+    fn boards(&self) -> impl Iterator<Item = Board> + '_ {
+        Board::ALL
+            .into_iter()
+            .filter(|board| self.players.iter().any(|player| player.board == *board))
+    }
+
+    fn checking(&self) -> bool {
+        self.players.iter().any(|player| {
+            player
+                .video
+                .as_ref()
+                .is_some_and(|video| matches!(video.check, ClipCheck::Checking))
+        })
+    }
+
+    fn validation(&self, step: Step, cx: &App) -> Option<String> {
+        match step {
+            Step::Players => {
+                let mut names = BTreeSet::new();
+                for player in &self.players {
+                    let name = player.name.read(cx).value();
+                    if !provision::valid_name(&name) {
+                        return Some("Use 1–50 lowercase letters, digits or internal hyphens for each player name.".into());
+                    }
+                    if !names.insert(name) {
+                        return Some("Give each player a unique name.".into());
+                    }
+                }
+                if self.checking() {
+                    return Some("Wait for video checks to finish.".into());
+                }
+                let mut frames = None;
+                for player in &self.players {
+                    let Some(Video {
+                        check: ClipCheck::Ready(clip),
+                        ..
+                    }) = &player.video
+                    else {
+                        return Some("Choose a compatible video for each player.".into());
+                    };
+                    if *frames.get_or_insert(clip.frames) != clip.frames {
+                        return Some(
+                            "Frame counts differ. Choose videos with the same number of frames."
+                                .into(),
+                        );
+                    }
+                }
+                None
+            }
+            Step::Network if self.connection == Connection::Wifi => self
+                .wifi(cx)
+                .validate()
+                .err()
+                .map(|error| error.to_string()),
+            Step::Files => self
+                .boards()
+                .find(|board| !self.bases.contains_key(board))
+                .map(|board| format!("Choose the {} base image.", board.label()))
+                .or_else(|| {
+                    self.destination
+                        .is_none()
+                        .then(|| "Choose an export folder.".into())
+                }),
+            _ => None,
+        }
+    }
+
+    fn navigate(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() || self.step == step {
+            return;
+        }
+        self.step = step;
+        self.furthest = self.furthest.max(step);
+        self.error = None;
+        self.show_validation = false;
+        self.result = None;
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        window.blur();
+        cx.notify();
+    }
+
+    fn pick(&mut self, picker: Picker, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let dialog = rfd::AsyncFileDialog::new().set_parent(window);
+        let dialog = match picker {
+            Picker::Video(id) => {
+                let Some(player) = self.players.iter().find(|player| player.id == id) else {
+                    return;
+                };
+                dialog
+                    .set_title(format!(
+                        "Choose a video for {}",
+                        player.name.read(cx).value()
+                    ))
+                    .add_filter("MP4 video", &["mp4"])
+            }
+            Picker::Base(board) => dialog
+                .set_title(format!("Select the {} base image", board.label()))
+                .add_filter("SD card image", &["img"]),
+            Picker::Destination => dialog.set_title("Select an export folder"),
+        };
+        self.dialog_open = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn(async move |wizard, cx| {
+            let selected = match picker {
+                Picker::Destination => dialog.pick_folder().await,
+                _ => dialog.pick_file().await,
+            };
+            let _ = wizard.update(cx, |wizard, cx| {
+                wizard.dialog_open = false;
+                if let Some(selected) = selected {
+                    let path = selected.path().to_owned();
+                    match picker {
+                        Picker::Video(id) => wizard.check_video(id, path, cx),
+                        Picker::Base(board) => {
+                            wizard.bases.insert(board, path);
+                        }
+                        Picker::Destination => wizard.destination = Some(path),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn check_video(&mut self, id: usize, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(player) = self.players.iter_mut().find(|player| player.id == id) else {
+            return;
+        };
+        player.video = Some(Video {
+            path: path.clone(),
+            check: ClipCheck::Checking,
+        });
+        let check = cx.background_spawn(async move { provision::inspect_clip(&path) });
+        cx.spawn(async move |wizard, cx| {
+            let check = match check.await {
+                Ok(clip) => ClipCheck::Ready(clip),
+                Err(error) => ClipCheck::Failed(format!("{error:#}")),
+            };
+            let _ = wizard.update(cx, |wizard, cx| {
+                // A player removed during inspection never shares its ID with a new row.
+                if let Some(video) = wizard
+                    .players
+                    .iter_mut()
+                    .find(|player| player.id == id)
+                    .and_then(|player| player.video.as_mut())
+                {
+                    video.check = check;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() || self.result.is_some() {
+            return;
+        }
+        if self.step != Step::Review {
+            if self.validation(self.step, cx).is_some() {
+                self.show_validation = true;
+                cx.notify();
+            } else if let Some(next) = self.steps().iter().copied().find(|step| *step > self.step) {
+                self.navigate(next, window, cx);
+            }
+            return;
+        }
+        if let Some(step) = self
+            .steps()
+            .iter()
+            .copied()
+            .find(|step| self.validation(*step, cx).is_some())
+        {
+            self.navigate(step, window, cx);
+            self.show_validation = true;
+            return;
+        }
+
+        let request = ExportRequest {
+            base_images: self.bases.clone(),
+            destination: self.destination.clone().expect("validated export folder"),
+            players: self
+                .players
+                .iter()
+                .map(|draft| Player {
+                    name: draft.name.read(cx).value().to_string(),
+                    board: draft.board,
+                    video: draft
+                        .video
+                        .as_ref()
+                        .expect("validated player video")
+                        .path
+                        .clone(),
+                })
+                .collect(),
+            network: if self.players.len() == 1 {
+                Network::Offline
+            } else {
+                match self.connection {
+                    Connection::Wifi => Network::Wifi(self.wifi(cx)),
+                    Connection::Ethernet => Network::Ethernet,
+                }
+            },
+        };
+        self.error = None;
+        self.progress = Some("Preparing export…".into());
+        cx.notify();
+        let (send, receive) = async_channel::unbounded();
+        let export = cx.background_spawn(async move {
+            provision::export(request, |message| {
+                let _ = send.try_send(message);
+            })
+        });
+        cx.spawn_in(window, async move |wizard, cx| {
+            while let Ok(message) = receive.recv().await {
+                let _ = wizard.update(cx, |wizard, cx| {
+                    wizard.progress = Some(message);
+                    cx.notify();
+                });
+            }
+            let result = export.await;
+            let _ = cx.update(|window, cx| {
+                let _ = wizard.update(cx, |wizard, cx| {
+                    wizard.progress = None;
+                    match result {
+                        Ok(result) => {
+                            wizard.password = Self::password_input(window, cx);
+                            wizard.result = Some(result);
+                            wizard.scroll.set_offset(point(px(0.), px(0.)));
+                        }
+                        Err(error) => wizard.error = Some(format!("{error:#}")),
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+}
+
+fn filename(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
