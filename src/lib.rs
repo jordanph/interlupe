@@ -1,6 +1,6 @@
 pub mod backend;
 pub mod clock;
-mod cluster;
+pub mod cluster;
 pub mod coordinator;
 pub mod media;
 pub mod player;

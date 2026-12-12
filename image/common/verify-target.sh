@@ -28,7 +28,8 @@ done
 for path in \
     /bin/busybox /lib/ld-linux-armhf.so.3 /usr/bin/video-sync /usr/bin/ffprobe \
     /usr/sbin/fbset /sbin/fbsplash /etc/init.d/S12boot-splash \
-    /usr/share/video-sync/boot-splash.ppm.gz \
+    /usr/libexec/video-sync-splash /usr/share/video-sync/boot-splash.ppm.gz \
+    /usr/share/video-sync/wifi-error.ppm.gz \
     /usr/sbin/wpa_supplicant /usr/sbin/sshd /usr/bin/rsync /usr/bin/ssh-keygen \
     /sbin/ip /sbin/udhcpc /usr/sbin/avahi-daemon /usr/lib/libnss_mdns4_minimal.so.2 \
     /lib/firmware/regulatory.db /lib/firmware/regulatory.db.p7s \
@@ -46,6 +47,11 @@ for path in \
 done
 
 grep -Eq '^hosts:.*mdns4_minimal' "$target/etc/nsswitch.conf"
+
+if [ "$board" = zero2w ]; then
+    grep -Fxq 'options brcmfmac feature_disable=0x02000' \
+        "$target/etc/modprobe.d/99-video-sync-wifi.conf"
+fi
 
 readelf -l "$target/usr/bin/video-sync" |
     grep -Fq 'Requesting program interpreter: /lib/ld-linux-armhf.so.3'

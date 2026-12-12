@@ -59,6 +59,11 @@ impl Default for Config {
 }
 
 impl Config {
+    fn read(path: &Path) -> Result<Self> {
+        serde_json::from_reader(File::open(path)?)
+            .with_context(|| format!("read cluster config {}", path.display()))
+    }
+
     fn coordinator(&self) -> Result<State> {
         State::new(&CoordinatorArgs {
             listen: String::new(),
@@ -75,6 +80,11 @@ impl Config {
     fn quorum(&self) -> usize {
         self.peers.len() / 2 + 1
     }
+}
+
+/// Read the configured member count without starting an election or playback.
+pub fn member_count(path: &Path) -> Result<usize> {
+    Ok(Config::read(path)?.peers.len())
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -582,8 +592,7 @@ fn hostname_port(address: &str) -> Result<u16> {
 
 impl Cluster {
     pub(crate) fn start(path: &Path, state: &Path, node: &str) -> Result<Self> {
-        let mut config: Config = serde_json::from_reader(File::open(path)?)
-            .with_context(|| format!("read cluster config {}", path.display()))?;
+        let mut config = Config::read(path)?;
         for address in config.peers.values_mut() {
             if let Ok(literal) = address.parse::<SocketAddr>() {
                 ensure!(

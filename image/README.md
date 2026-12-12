@@ -70,8 +70,11 @@ For a single-board test without a separate coordinator, use this
 ```
 
 For a multi-node setup, provision the same cluster map on each card and
-use a distinct `node` value. Hostname-form peer addresses allow the
-player to start before DHCP. The data partition is mounted `noexec`.
+use a distinct `node` value. A Wi-Fi player waits for a connection and a
+LAN IPv4 address. After 15 seconds without either, HDMI shows a connection
+error and the Pi keeps retrying. Playback starts when Wi-Fi is ready, even
+if other players are still booting. A single-player cluster can start offline.
+The data partition is mounted `noexec`.
 To update the player, rebuild the image and preserve the data
 partition or back it up and restore it before using a replacement card.
 
@@ -88,9 +91,9 @@ ssh player@NODE_IP 'cat /run/video-sync/health.jsonl'
 Look for the Video Sync splash followed by fullscreen video through
 several loops. Power-cycle with the card provisioned and check when
 the splash appears, whether HDMI blanks during the transition, and
-whether playback returns. For a multi-node setup also exercise Wi-Fi
-loss, solo playback and shared
-rejoin. Serial boot logs are available at 115200 baud if SSH is absent.
+whether playback returns. For a multi-node setup, also check the HDMI
+error after sustained Wi-Fi loss, automatic recovery, and shared rejoin.
+Serial boot logs are available at 115200 baud if SSH is absent.
 See the [image analysis](../docs/boot-image-manifest.md) for the dependency
 inventory and physical measurement plan.
 

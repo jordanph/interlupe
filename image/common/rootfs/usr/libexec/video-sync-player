@@ -21,4 +21,62 @@ fi
 
 export GST_REGISTRY=/run/video-sync/gstreamer-registry.bin
 rm -f "$GST_REGISTRY"
-exec start-stop-daemon --start --chuid player --exec /usr/bin/video-sync -- "$@"
+
+start_player() {
+    exec start-stop-daemon --start --chuid player --exec /usr/bin/video-sync -- "$@"
+}
+
+if [ -f /data/ethernet ] || [ ! -s /data/wpa_supplicant.conf ]; then
+    start_player "$@"
+fi
+if [ -s /data/cluster.json ]; then
+    cluster_size=$(/usr/bin/video-sync cluster-size /data/cluster.json)
+    if [ "$cluster_size" -eq 1 ]; then
+        start_player "$@"
+    fi
+fi
+
+wifi_ready() {
+    [ "$(cat /sys/class/net/wlan0/carrier 2>/dev/null)" = 1 ] &&
+        ip -4 addr show dev wlan0 2>/dev/null |
+        grep -Eq '^[[:space:]]*inet .* scope global([[:space:]]|$)'
+}
+
+# Allow time for association and DHCP before displaying an error. A
+# link-local fallback address is insufficient for joining the Wi-Fi LAN.
+wifi_timeout=15
+seconds_offline=0
+error_drawn=false
+while ! wifi_ready; do
+    if [ "$seconds_offline" -eq "$wifi_timeout" ] && ! "$error_drawn"; then
+        if /usr/libexec/video-sync-splash wifi-error; then
+            error_drawn=true
+        fi
+    fi
+    sleep 1
+    if [ "$seconds_offline" -lt "$wifi_timeout" ]; then
+        seconds_offline=$((seconds_offline + 1))
+    fi
+done
+
+# The Wi-Fi and DHCP services keep retrying independently. After a
+# sustained disconnect, release the display and let init retry this service.
+start_player "$@" &
+player_pid=$!
+trap 'kill "$player_pid" 2>/dev/null || :; wait "$player_pid" || :; exit 0' INT TERM
+seconds_offline=0
+while kill -0 "$player_pid" 2>/dev/null; do
+    if wifi_ready; then
+        seconds_offline=0
+    else
+        seconds_offline=$((seconds_offline + 1))
+        if [ "$seconds_offline" -eq "$wifi_timeout" ]; then
+            kill "$player_pid" 2>/dev/null || :
+            wait "$player_pid" || :
+            /usr/libexec/video-sync-splash wifi-error || :
+            exit 0
+        fi
+    fi
+    sleep 1
+done
+wait "$player_pid"

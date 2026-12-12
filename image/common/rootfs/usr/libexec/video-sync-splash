@@ -1,0 +1,25 @@
+#!/bin/sh
+
+splash=$1
+
+for display in /sys/class/graphics/fb*; do
+    [ -r "$display/name" ] || continue
+    [ "$(cat "$display/name")" = vc4drmfb ] || continue
+    framebuffer="/dev/${display##*/}"
+    geometry=$(fbset -fb "$framebuffer" -s 2>/dev/null) || continue
+    set -- $(printf '%s\n' "$geometry" | awk '$1 == "geometry" {print $2, $3; exit}')
+    [ "$#" -eq 2 ] || continue
+
+    # The splash assets are 480x270 P6 images on a black background.
+    [ "$1" -ge 480 ] && [ "$2" -ge 270 ] || continue
+    config=$(mktemp /run/boot-splash.XXXXXX) || exit 1
+    printf 'IMG_LEFT=%d\nIMG_TOP=%d\n' "$((($1 - 480) / 2))" "$((($2 - 270) / 2))" > "$config"
+    if gzip -dc "/usr/share/video-sync/$splash.ppm.gz" |
+        fbsplash -d "$framebuffer" -i "$config" -s -; then
+        rm -f "$config"
+        exit 0
+    fi
+    rm -f "$config"
+done
+
+exit 1

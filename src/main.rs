@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use video_sync::{
     backend::Decoder,
     clock::monotonic,
+    cluster,
     coordinator::{self, CoordinatorArgs},
     media,
     player::{self, PlayerArgs},
@@ -24,6 +25,9 @@ enum Command {
     Coordinator(CoordinatorArgs),
     /// Follow a shared timeline with simulation or optional GStreamer decoding.
     Player(PlayerArgs),
+    /// Print the number of players in a cluster configuration.
+    #[command(hide = true)]
+    ClusterSize { config: PathBuf },
     /// Validate every video frame before installing media on a player.
     ValidateMedia {
         #[arg(long)]
@@ -44,6 +48,10 @@ fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Coordinator(args) => coordinator::run(args),
         Command::Player(args) => player::run(args),
+        Command::ClusterSize { config } => {
+            println!("{}", cluster::member_count(&config)?);
+            Ok(())
+        }
         Command::ValidateMedia {
             media,
             decoder,
