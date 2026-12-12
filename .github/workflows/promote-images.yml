@@ -1,0 +1,47 @@
+name: Promote tested player images
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Build player images run ID
+        required: true
+      manifest_sha256:
+        description: SHA-256 of the hardware-tested candidate manifest
+        required: true
+permissions:
+  actions: read
+  contents: read
+concurrency: stable-player-images
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: image-production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check candidate provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
+            jq -e '.path == ".github/workflows/images.yml" and .event == "push" and .conclusion == "success"'
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify, sign and promote
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          IMAGE_SIGNING_KEY: ${{ secrets.IMAGE_SIGNING_KEY }}
+          VIDEO_SYNC_IMAGE_PUBLIC_KEY: ${{ vars.VIDEO_SYNC_IMAGE_PUBLIC_KEY }}
+          EXPECTED: ${{ inputs.manifest_sha256 }}
+        run: bash tools/promote-images.sh "$EXPECTED" candidate/*

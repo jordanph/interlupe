@@ -45,6 +45,27 @@ impl Board {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    Local(PathBuf),
+    Downloaded { path: PathBuf, sha256: String },
+}
+
+impl Source {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Local(path) | Self::Downloaded { path, .. } => path,
+        }
+    }
+
+    pub fn open(&self, board: Board) -> Result<Base> {
+        match self {
+            Self::Local(path) => Base::open(path, board),
+            Self::Downloaded { path, sha256 } => Base::verified(path, board, sha256),
+        }
+    }
+}
+
 pub struct Base {
     file: File,
     mbr: [u8; SECTOR as usize],
@@ -59,9 +80,13 @@ impl Base {
         let checksum = fs::read_to_string(checksum).context(
             "keep the .provisioning.sha256 file beside the base image from make boot-image",
         )?;
+        Self::verified(path, board, checksum.trim())
+    }
+
+    pub fn verified(path: &Path, board: Board, expected: &str) -> Result<Self> {
         let mut file = File::open(path)?;
         ensure!(
-            sha256(&file)? == checksum.trim(),
+            sha256(&file)? == expected,
             "the base image does not match its provisioning checksum"
         );
         file.rewind()?;

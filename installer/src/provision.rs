@@ -15,7 +15,7 @@ use video_sync::{clock::monotonic, media};
 use crate::image::{self, Base, Board, Ext4};
 
 pub struct ExportRequest {
-    pub base_images: BTreeMap<Board, PathBuf>,
+    pub base_images: BTreeMap<Board, image::Source>,
     pub players: Vec<Player>,
     pub network: Network,
 }
@@ -179,7 +179,7 @@ pub struct PlannedImage {
     pub hostname: Option<String>,
     pub filename: String,
     pub bytes: u64,
-    base: PathBuf,
+    base: image::Source,
     video: Clip,
 }
 
@@ -227,12 +227,13 @@ pub fn prepare(
     let boards: BTreeSet<_> = request.players.iter().map(|player| player.board).collect();
     let mut bases = BTreeMap::new();
     for board in boards {
-        let path = request
+        let source = request
             .base_images
             .get(&board)
             .with_context(|| format!("choose a base image for {}", board.label()))?;
         progress(format!("Checking the {} base image…", board.label()));
-        let mut base = Base::open(path, board)
+        let mut base = source
+            .open(board)
             .with_context(|| format!("check {} base image", board.label()))?;
         ensure!(
             !ethernet || base.supports_ethernet()?,
@@ -332,7 +333,7 @@ impl Batch {
     pub fn card_source(&self, index: usize, progress: &impl Fn(String)) -> Result<(Base, File)> {
         let player = &self.images[index];
         progress("Checking base image…".into());
-        let mut base = Base::open(&player.base, player.board)?;
+        let mut base = player.base.open(player.board)?;
         ensure!(
             !self.ethernet || base.supports_ethernet()?,
             "Base no longer supports Ethernet"
@@ -552,7 +553,10 @@ mod tests {
         let ethernet = matches!(network, Network::Ethernet);
         let result = export(
             ExportRequest {
-                base_images,
+                base_images: base_images
+                    .into_iter()
+                    .map(|(board, path)| (board, image::Source::Local(path)))
+                    .collect(),
                 network,
                 players,
             },

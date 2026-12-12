@@ -24,7 +24,7 @@ impl Step {
         match self {
             Self::Players => "Players and videos",
             Self::Network => "Network connection",
-            Self::Files => "Output and base images",
+            Self::Files => "Output and player software",
             Self::Write => "Write SD cards",
             Self::Review => "Review setup",
         }
@@ -34,7 +34,7 @@ impl Step {
         match self {
             Self::Players => "Assign a Raspberry Pi model and an aligned H.264 MP4 to each player.",
             Self::Network => "Choose how the players will connect to the same local network.",
-            Self::Files => "Choose where to write the images and select a base for each Pi model.",
+            Self::Files => "Choose how to prepare your SD cards.",
             Self::Review => "Check the player assignments and output settings.",
             Self::Write => "Choose a player and insert a separate card for each one.",
         }
@@ -398,18 +398,78 @@ impl Wizard {
                     cx,
                 )),
         };
-        column()
-            .gap_4()
-            .child(output)
-            .child(card(cx).children(self.boards().map(|board| {
+        let software = card(cx).child(label("Player software"));
+        let software = if self.local_images {
+            software.children(self.boards().map(|board| {
                 self.file_row(
                     board.slug(),
                     format!("{} base image", board.label()),
-                    self.bases.get(&board).map(PathBuf::as_path),
+                    self.bases.get(&board).map(Source::path),
                     Picker::Base(board),
                     cx,
                 )
-            })))
+            }))
+        } else {
+            software
+                .child(muted(cx).child("Required downloads are saved on this Mac for offline use."))
+                .children(self.boards().map(|board| {
+                    let status = match &self.software_version {
+                        Some(version) => format!("Ready · {version}"),
+                        None if self.busy() => "Preparing…".into(),
+                        None => "Unavailable".into(),
+                    };
+                    row()
+                        .justify_between()
+                        .child(label(board.label()))
+                        .child(muted(cx).child(status))
+                }))
+                .when_some(self.software_notice.clone(), |view, notice| {
+                    view.child(muted(cx).child(notice))
+                })
+        };
+        let controls = row()
+            .flex_wrap()
+            .when(!self.local_images, |view| {
+                view.child(
+                    Button::new("refresh-software")
+                        .outline()
+                        .label(if self.error.is_some() {
+                            "Retry"
+                        } else {
+                            "Check for updates"
+                        })
+                        .disabled(self.busy())
+                        .on_click(cx.listener(|wizard, _, _, cx| wizard.load_software(cx))),
+                )
+                .child(
+                    Button::new("show-downloads")
+                        .outline()
+                        .label("Show downloads in Finder")
+                        .disabled(self.busy())
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            if let Ok(dir) = downloads::cache_dir() {
+                                cx.reveal_path(&dir);
+                            }
+                        })),
+                )
+            })
+            .when(downloads::configured(), |view| {
+                view.child(
+                    Button::new("image-source")
+                        .outline()
+                        .label(if self.local_images {
+                            "Use automatic downloads"
+                        } else {
+                            "Advanced · Use local images"
+                        })
+                        .disabled(self.busy())
+                        .on_click(cx.listener(|wizard, _, _, cx| wizard.change_source(cx))),
+                )
+            });
+        column()
+            .gap_4()
+            .child(output)
+            .child(software.child(controls))
     }
 
     fn write_view(&self, cx: &Context<Self>) -> Div {
@@ -665,9 +725,12 @@ impl Wizard {
                     }))
                     .children(self.boards().filter_map(|board| {
                         self.bases.get(&board).map(|path| {
-                            column()
-                                .child(label(format!("{} base image", board.label())))
-                                .child(muted(cx).child(path.display().to_string()))
+                            column().child(label(board.label())).child(muted(cx).child(
+                                match &self.software_version {
+                                    Some(version) => format!("Player software {version}"),
+                                    None => path.path().display().to_string(),
+                                },
+                            ))
                         })
                     }))
                     .when_some(

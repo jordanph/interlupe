@@ -1,3 +1,4 @@
+mod downloads;
 mod flash;
 mod image;
 mod provision;

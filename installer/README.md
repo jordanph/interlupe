@@ -6,7 +6,7 @@ The macOS app writes SD cards directly or saves one image file per player from R
 
 The installer is a native macOS app built with GPUI. Install Rust and the Xcode command line tools to build it. The macOS bundle supplies the tools needed to validate videos and export SD card images without Homebrew.
 
-From the repository root, build the bases for the models you use with Docker. Keep each generated image and its `.provisioning.sha256` file together when moving them to another Mac.
+For automatic downloads, follow the [signed image release setup](../docs/image-releases.md). For local development without a download URL and public key, build the bases for the models you use with Docker from the repository root. Keep each generated image and its `.provisioning.sha256` file together when moving them to another Mac.
 
 ```sh
 make boot-image
@@ -26,7 +26,9 @@ The bundle includes `ffprobe` for H.264 MP4 validation and `mke2fs`, `debugfs`, 
 To exercise offline, Wi-Fi and mixed-board Ethernet exports, rebuild both bases, generate the test videos with `make fixtures`, then run from the repository root.
 
 ```sh
+python3 tools/package-images.py 0.1.0  # once per fresh output directory
 PATH="$(brew --prefix e2fsprogs)/sbin:$PATH" \
+  VIDEO_SYNC_TEST_RELEASE="$PWD/artifacts/releases/0.1.0" \
   VIDEO_SYNC_TEST_BASE="$PWD/artifacts/boot-image/sdcard.img" \
   VIDEO_SYNC_TEST_PI4_BASE="$PWD/artifacts/boot-image/pi4/sdcard.img" \
   cargo test --locked --manifest-path installer/Cargo.toml -- --include-ignored --test-threads=1
@@ -39,7 +41,7 @@ PATH="$(brew --prefix e2fsprogs)/sbin:$PATH" \
 
    When you continue, choose **Skip Test** if you’re away from the network. If you’re nearby, **Test Wi-Fi** checks for a matching 2.4 GHz WPA2 Personal network, then disconnects your Mac from Wi-Fi and tries to join with the entered password. You may need to reconnect to your previous network manually. If the test fails, edit the details or select **Continue** to retry or skip. The test checks the Mac’s connection only.
 
-3. In **Output**, select **Write SD cards** (default) or **Save image files**. Select the bases for the models in your batch. Use `artifacts/boot-image/sdcard.img` for Zero 2 W and `artifacts/boot-image/pi4/sdcard.img` for Pi 4 Model B. Only file export needs an output folder.
+3. In **Output**, select **Write SD cards** (default) or **Save image files**. With downloads configured, the installer checks for the latest compatible release and downloads missing software automatically using macOS curl. Retry resumes interrupted downloads. If the update fails, the app can reuse a complete verified release offline. **Show downloads in Finder** locates the cache. Remove unused version folders with the installer closed. For development, choose **Advanced · Use local images**. Use `artifacts/boot-image/sdcard.img` for Zero 2 W and `artifacts/boot-image/pi4/sdcard.img` for Pi 4 Model B. Only file export needs an output folder.
 4. In **Review**, check the players, connection and output. The installer checks the base image for each board and verifies each copied video against its earlier validation. If a video changed, select it again.
 
 ### Write SD cards

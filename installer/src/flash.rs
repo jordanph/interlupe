@@ -371,7 +371,11 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../media/player-a.mp4");
         let clip = provision::inspect_clip(&path, |_| {})?;
         let request = provision::ExportRequest {
-            base_images: [(board, std::env::var("VIDEO_SYNC_TEST_BASE")?.into())].into(),
+            base_images: [(
+                board,
+                crate::image::Source::Local(std::env::var("VIDEO_SYNC_TEST_BASE")?.into()),
+            )]
+            .into(),
             players: ["west", "east"]
                 .map(|name| provision::Player {
                     name: name.into(),

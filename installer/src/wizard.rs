@@ -12,8 +12,9 @@ use gpui_component::input::{InputEvent, InputState};
 use video_sync::media::FrameScanProgress;
 
 use crate::{
+    downloads,
     flash::{self, Card},
-    image::Board,
+    image::{Board, Source},
     provision::{self, Clip, ExportRequest, ExportResult, Network, Player, Wifi},
 };
 
@@ -80,7 +81,10 @@ pub struct Wizard {
     password: Entity<InputState>,
     country: Entity<InputState>,
     hidden: bool,
-    bases: BTreeMap<Board, PathBuf>,
+    bases: BTreeMap<Board, Source>,
+    local_images: bool,
+    software_version: Option<String>,
+    software_notice: Option<String>,
     destination: Option<PathBuf>,
     scroll: ScrollHandle,
     dialog_open: bool,
@@ -114,6 +118,9 @@ impl Wizard {
             }),
             hidden: false,
             bases: BTreeMap::new(),
+            local_images: !downloads::configured(),
+            software_version: None,
+            software_notice: None,
             destination: None,
             scroll: ScrollHandle::new(),
             dialog_open: false,
@@ -269,7 +276,13 @@ impl Wizard {
             Step::Files => self
                 .boards()
                 .find(|board| !self.bases.contains_key(board))
-                .map(|board| format!("Choose the {} base image.", board.label()))
+                .map(|board| {
+                    if self.local_images {
+                        format!("Choose the {} base image.", board.label())
+                    } else {
+                        "Finish downloading player software first.".to_string()
+                    }
+                })
                 .or_else(|| {
                     (self.output == Output::Files && self.destination.is_none())
                         .then(|| "Choose an export folder.".into())
@@ -329,6 +342,66 @@ impl Wizard {
         self.confirmed_writes.clear();
         self.scroll.set_offset(point(px(0.), px(0.)));
         window.blur();
+        if step == Step::Files && !self.local_images {
+            self.load_software(cx);
+        }
+        cx.notify();
+    }
+
+    fn change_source(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        self.local_images = !self.local_images;
+        self.bases.clear();
+        self.software_version = None;
+        self.software_notice = None;
+        self.show_validation = false;
+        self.error = None;
+        if !self.local_images {
+            self.load_software(cx);
+        }
+        cx.notify();
+    }
+
+    fn load_software(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        self.bases.clear();
+        self.software_version = None;
+        self.software_notice = None;
+        self.error = None;
+        self.progress = Some("Checking for player software…".into());
+        let boards = self.boards().collect::<Vec<_>>();
+        let (send, receive) = async_channel::unbounded();
+        let task = cx.background_spawn(async move {
+            downloads::prepare(&boards, move |status| {
+                let _ = send.try_send(status);
+            })
+        });
+        cx.spawn(async move |wizard, cx| {
+            while let Ok(status) = receive.recv().await {
+                let _ = wizard.update(cx, |wizard, cx| {
+                    wizard.progress = Some(status);
+                    cx.notify();
+                });
+            }
+            let result = task.await;
+            let _ = wizard.update(cx, |wizard, cx| {
+                wizard.progress = None;
+                match result {
+                    Ok(selection) => {
+                        wizard.bases = selection.sources;
+                        wizard.software_version = Some(selection.version);
+                        wizard.software_notice = selection.warning;
+                    }
+                    Err(error) => wizard.error = Some(format!("{error:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -369,7 +442,7 @@ impl Wizard {
                     match picker {
                         Picker::Video(id) => wizard.check_video(id, path, cx),
                         Picker::Base(board) => {
-                            wizard.bases.insert(board, path);
+                            wizard.bases.insert(board, Source::Local(path));
                         }
                         Picker::Destination => wizard.destination = Some(path),
                     }

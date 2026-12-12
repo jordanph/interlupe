@@ -1,0 +1,56 @@
+name: Build player images
+on:
+  push:
+    tags: ['images-v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        board: [zero2w, pi4]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build a clean base and verify the empty data partition
+        env:
+          IMAGE_EXPORT_DIR: ${{ github.workspace }}/base
+        run: |
+          sh tools/boot-image.sh "${{ matrix.board }}"
+          cd base
+          sha256sum -c SHA256SUMS
+          debugfs -R 'ls -p /' data.ext4 | awk -F/ 'NF {print $6}' > entries
+          diff -u <(printf '.\n..\nlost+found\n') entries
+      - uses: actions/upload-artifact@v4
+        with:
+          name: base-${{ matrix.board }}
+          path: base/sdcard.img*
+          retention-days: 2
+  package:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: base-zero2w
+          path: artifacts/boot-image
+      - uses: actions/download-artifact@v4
+        with:
+          name: base-pi4
+          path: artifacts/boot-image/pi4
+      - run: |
+          python3 tools/package-images.py "${GITHUB_REF_NAME#images-v}"
+          cd artifacts/releases/*
+          gzip -t *.gz
+          sha256sum manifest.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate
+          path: artifacts/releases/
+          compression-level: 0
+          retention-days: 30

@@ -37,7 +37,7 @@ KMS. A headless boot continues when the framebuffer is unavailable.
 ## Provision a spare SD card
 
 The [macOS installer](../installer/README.md) can populate either base and
-export a mixed batch. Select the base for each model used and keep its
+export a mixed batch using [signed downloads](../docs/image-releases.md). For local images, select the base for each model used and keep its
 `sdcard.img.provisioning.sha256` beside it. To provision from Linux, use the
 manual process below.
 
