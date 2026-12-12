@@ -14,7 +14,8 @@ impl Step {
         match self {
             Self::Players => "Players",
             Self::Network => "Network",
-            Self::Files => "Image files",
+            Self::Files => "Output",
+            Self::Write => "Write SD cards",
             Self::Review => "Review",
         }
     }
@@ -23,7 +24,8 @@ impl Step {
         match self {
             Self::Players => "Players and videos",
             Self::Network => "Network connection",
-            Self::Files => "Image files",
+            Self::Files => "Output and base images",
+            Self::Write => "Write SD cards",
             Self::Review => "Review setup",
         }
     }
@@ -32,10 +34,9 @@ impl Step {
         match self {
             Self::Players => "Assign a Raspberry Pi model and an aligned H.264 MP4 to each player.",
             Self::Network => "Choose how the players will connect to the same local network.",
-            Self::Files => {
-                "Choose a Buildroot base for each Pi model and a folder for the exports."
-            }
-            Self::Review => "Check the configuration before creating one SD card image per player.",
+            Self::Files => "Choose where to write the images and select a base for each Pi model.",
+            Self::Review => "Check the player assignments and output settings.",
+            Self::Write => "Choose a player and insert a separate card for each one.",
         }
     }
 }
@@ -356,8 +357,51 @@ impl Wizard {
     }
 
     fn files_view(&self, cx: &Context<Self>) -> Div {
-        card(cx)
-            .children(self.boards().map(|board| {
+        let modes = row().flex_wrap().children(
+            [
+                (Output::Cards, "Write SD cards"),
+                (Output::Files, "Save image files"),
+            ]
+            .map(|(output, title)| {
+                Button::new(title)
+                    .label(title)
+                    .map(|button| {
+                        if self.output == output {
+                            button.primary()
+                        } else {
+                            button.outline()
+                        }
+                    })
+                    .disabled(self.busy())
+                    .on_click(cx.listener(move |wizard, _, _, cx| {
+                        wizard.output = output;
+                        wizard.show_validation = false;
+                        wizard.error = None;
+                        cx.notify();
+                    }))
+            }),
+        );
+        let output = card(cx).child(label("Output")).child(modes);
+        let output = match self.output {
+            Output::Cards => {
+                output.child(muted(cx).child(
+                    "Write one player at a time. Temporary files are removed after each card.",
+                ))
+            }
+            Output::Files => output
+                .child(muted(cx).child("Save an .img file for each player and a SHA256SUMS file."))
+                .child(self.file_row(
+                    "destination",
+                    "Export folder".into(),
+                    self.destination.as_deref(),
+                    Picker::Destination,
+                    cx,
+                )),
+        };
+        column()
+            .gap_4()
+            .child(output)
+            .child(card(cx).children(self.boards().map(|board| {
                 self.file_row(
                     board.slug(),
                     format!("{} base image", board.label()),
@@ -365,61 +409,205 @@ impl Wizard {
                     Picker::Base(board),
                     cx,
                 )
-            }))
-            .child(self.file_row(
-                "destination",
-                "Export folder".into(),
-                self.destination.as_deref(),
-                Picker::Destination,
-                cx,
-            ))
+            })))
+    }
+
+    fn write_view(&self, cx: &Context<Self>) -> Div {
+        let batch = self.batch.as_ref().expect("prepared batch");
+        let index = self.active;
+        let image = &batch.images[index];
+        let count = self.confirmed_writes.len();
+        let total = batch.images.len();
+        let heading = format!(
+            "{}  ·  {}  ·  {:.1} MiB",
+            image.name,
+            image.board.label(),
+            image.bytes as f64 / 1048576.
+        );
+        if let Some(target) = &self.writing {
+            return card(cx)
+                .gap_5()
+                .child(label(heading))
+                .child(muted(cx).child(target.clone()))
+                .child(
+                    row()
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_xl()
+                                .child(self.progress.clone().unwrap_or_default()),
+                        )
+                        .when_some(self.percent, |view, p| {
+                            view.child(
+                                div()
+                                    .text_2xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(format!("{p}%")),
+                            )
+                        }),
+                )
+                .when_some(self.percent, |view, p| {
+                    view.child(Progress::new().h(px(18.)).value(p as f32))
+                })
+                .child(
+                    muted(cx)
+                        .child("Leave the card connected until verification and ejection finish."),
+                );
+        }
+        let done = self.confirmed_writes.contains(&index);
+        let next = (0..total).find(|i| !self.confirmed_writes.contains(i));
+        let players = batch.images.iter().enumerate().map(|(n, item)| {
+            let title = if self.confirmed_writes.contains(&n) {
+                format!("✓ {}", item.name)
+            } else {
+                item.name.clone()
+            };
+            Button::new(("player-card", n))
+                .label(title)
+                .map(|button| {
+                    if index == n {
+                        button.primary()
+                    } else {
+                        button.outline()
+                    }
+                })
+                .disabled(self.busy())
+                .on_click(cx.listener(move |wizard, _, _, cx| wizard.scan_cards(n, cx)))
+        });
+        let selection = card(cx)
+            .child(
+                row()
+                    .child(label("Player").flex_1())
+                    .child(muted(cx).child(format!("{count} of {total} verified"))),
+            )
+            .child(row().flex_wrap().children(players))
+            .child(label(heading))
+            .when_some(image.hostname.clone(), |view, name| {
+                view.child(muted(cx).child(name))
+            });
+
+        let finished = done && self.targets.is_none() && !self.busy() && self.error.is_none();
+        let mut body = column().gap_4().child(selection);
+        if finished {
+            let title = if next.is_none() {
+                "All cards verified and ejected"
+            } else {
+                "Card verified and ejected"
+            };
+            let success = card(cx)
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(muted(cx).child(format!("Remove this card and label it {}.", image.name)))
+                .when_some(next, |view, n| {
+                    view.child(
+                        Button::new("next-card")
+                            .primary()
+                            .label(format!("Choose card for {}", batch.images[n].name))
+                            .on_click(
+                                cx.listener(move |wizard, _, _, cx| wizard.scan_cards(n, cx)),
+                            ),
+                    )
+                });
+            body = body.child(success);
+        }
+        let refresh = Button::new("refresh")
+            .outline()
+            .label(if finished {
+                "Write another copy"
+            } else {
+                "Refresh"
+            })
+            .disabled(self.busy())
+            .on_click(cx.listener(move |wizard, _, _, cx| wizard.scan_cards(index, cx)));
+        let mut destination = card(cx).child(
+            row()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Destination SD card"),
+                )
+                .child(refresh),
+        );
+        if let Some(cards) = &self.targets {
+            let notice = if cards.is_empty() {
+                "No writable cards found. Insert an SD card and select Refresh."
+            } else {
+                "USB drives may also appear. Check the disk and capacity. Writing erases the entire disk."
+            };
+            destination = destination.child(muted(cx).child(notice));
+            for (n, target) in cards.iter().enumerate() {
+                let small = target.bytes < image.bytes;
+                let target = target.clone();
+                let details = format!(
+                    "{:.2} GB  ·  /dev/{}",
+                    target.bytes as f64 / 1e9,
+                    target.disk
+                );
+                let button = Button::new(("erase", n))
+                    .danger()
+                    .label(if small {
+                        "Too small"
+                    } else {
+                        "Erase and write…"
+                    })
+                    .disabled(self.busy() || small)
+                    .on_click(cx.listener(move |wizard, _, window, cx| {
+                        wizard.confirm_card(index, target.clone(), window, cx)
+                    }));
+                destination = destination.child(
+                    row()
+                        .flex_wrap()
+                        .rounded_md()
+                        .p_4()
+                        .bg(cx.theme().muted)
+                        .child(
+                            column()
+                                .flex_1()
+                                .gap_1()
+                                .child(label(cards[n].name.clone()))
+                                .child(muted(cx).child(details)),
+                        )
+                        .child(button),
+                );
+            }
+        }
+        body.child(destination)
     }
 
     fn review_view(&self, cx: &Context<Self>) -> Div {
         if let Some(result) = &self.result {
             return card(cx)
-                .child(label("Exported images"))
+                .child(label("Saved image files"))
                 .child(muted(cx).child(result.directory.display().to_string()))
                 .child(muted(cx).child(format!("{} frames at {} fps", result.frames, result.fps)))
-                .children(result.images.iter().enumerate().map(|(index,image)| {
-                    let mut details = image.board.label().to_string();
-                    if let Some(hostname) = &image.hostname {
-                        details.push_str(&format!(" · {hostname}"));
-                    }
-                    details.push_str(&format!(" · {:.1} MiB", image.bytes as f64 / 1024_f64.powi(2)));
-                    let targets = self.targets.as_ref().filter(|(player,_)| *player == index);
-                    let written = self.confirmed_writes.contains(&index);
-                    column().gap_2()
-                        .child(row()
-                            .child(column().flex_1().min_w_0()
-                                .child(label(format!("{} · {}", image.name, image.filename)))
-                                .child(muted(cx).child(details))
-                                .when(written, |view| view.child(label("Card verified and ejected"))))
-                            .child(Button::new(("scan",index)).outline()
-                                .label(if targets.is_some() {"Refresh"} else if written {"Write another card"} else {"Choose SD card"})
-                                .disabled(self.busy())
-                                .on_click(cx.listener(move |wizard,_,_,cx| wizard.scan_cards(index,cx)))))
-                        .when_some(targets, |view,(_,cards)| {
-                            view.child(muted(cx).child(if cards.is_empty() {
-                                "No writable removable cards found. Insert a card and refresh."
-                            } else {
-                                "USB drives may also appear. Check the disk and capacity carefully."
-                            })).children(cards.iter().enumerate().map(|(n,card)| {
-                                let small = card.bytes < image.bytes;
-                                let card = card.clone();
-                                row().child(label(card.label()).flex_1())
-                                    .child(Button::new(("target",n)).danger()
-                                        .label(if small {"Too small"} else {"Erase and write…"})
-                                        .disabled(self.busy() || small)
-                                        .on_click(cx.listener(move |wizard,_,window,cx| wizard.confirm_card(index,card.clone(),window,cx))))
-                            }))
+                .children(result.images.iter().map(|image| {
+                    column()
+                        .child(label(format!("{} · {}", image.name, image.filename)))
+                        .child(muted(cx).child(format!(
+                            "{} · {:.1} MiB",
+                            image.board.label(),
+                            image.bytes as f64 / 1048576.
+                        )))
+                        .when_some(image.hostname.clone(), |view, name| {
+                            view.child(muted(cx).child(name))
                         })
                 }))
-                .child(muted(cx).child(if self.players.len() > 1 && self.connection == Connection::Wifi {
-                    "Flash each image to a separate card. The exported images contain the Wi-Fi access key."
-                } else {
-                    "Flash each image to a separate card."
-                }));
+                .when(
+                    self.players.len() > 1 && self.connection == Connection::Wifi,
+                    |view| {
+                        view.child(
+                            muted(cx).child(
+                                "The images contain the Wi-Fi access key. Keep them private.",
+                            ),
+                        )
+                    },
+                );
         }
         let network = if self.players.len() == 1 {
             "Offline playback".into()
@@ -470,7 +658,11 @@ impl Wizard {
             )
             .child(
                 card(cx)
-                    .child(label("Image files"))
+                    .child(label(if self.output == Output::Cards {
+                        "Write SD cards"
+                    } else {
+                        "Save image files"
+                    }))
                     .children(self.boards().filter_map(|board| {
                         self.bases.get(&board).map(|path| {
                             column()
@@ -478,13 +670,18 @@ impl Wizard {
                                 .child(muted(cx).child(path.display().to_string()))
                         })
                     }))
-                    .when_some(self.destination.as_deref(), |view, path| {
-                        view.child(
-                            column()
-                                .child(label("Export folder"))
-                                .child(muted(cx).child(path.display().to_string())),
-                        )
-                    }),
+                    .when_some(
+                        self.destination
+                            .as_deref()
+                            .filter(|_| self.output == Output::Files),
+                        |view, path| {
+                            view.child(
+                                column()
+                                    .child(label("Export folder"))
+                                    .child(muted(cx).child(path.display().to_string())),
+                            )
+                        },
+                    ),
             )
     }
 
@@ -501,7 +698,8 @@ impl Wizard {
             .rev()
             .find(|step| *step < self.step);
         let action = match self.step {
-            Step::Review if self.progress.is_some() => "Creating images…".into(),
+            Step::Review if self.progress.is_some() => "Preparing…".into(),
+            Step::Review if self.output == Output::Cards => "Continue to SD cards".into(),
             Step::Review if self.players.len() == 1 => "Create 1 image".into(),
             Step::Review => format!("Create {} images", self.players.len()),
             _ => "Continue".into(),
@@ -540,8 +738,13 @@ impl Wizard {
                                 })),
                         )
                     })
-                    .child(muted(cx).flex_1().min_w_0().children(self.progress.clone()))
-                    .when(self.result.is_none(), |view| {
+                    .child(
+                        muted(cx)
+                            .flex_1()
+                            .min_w_0()
+                            .children(self.progress.clone().filter(|_| self.writing.is_none())),
+                    )
+                    .when(self.result.is_none() && self.step != Step::Write, |view| {
                         view.child(
                             Button::new("continue")
                                 .primary()
@@ -584,6 +787,7 @@ impl Render for Wizard {
             Step::Network => self.network_view(cx),
             Step::Files => self.files_view(cx),
             Step::Review => self.review_view(cx),
+            Step::Write => self.write_view(cx),
         };
         div()
             .id("wizard")

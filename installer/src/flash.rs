@@ -10,11 +10,10 @@ use std::{
         io::{AsRawFd, FromRawFd},
         net::UnixListener,
     },
-    path::Path,
     process::Command,
 };
 
-use crate::provision::ExportedImage;
+use crate::provision::Batch;
 
 unsafe extern "C" {
     fn media_id(name: *const c_char) -> u64;
@@ -25,11 +24,10 @@ unsafe extern "C" {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Card {
-    disk: String,
+    pub disk: String,
     id: u64,
-    name: String,
+    pub name: String,
     pub bytes: u64,
-    block: u64,
 }
 
 impl Card {
@@ -44,7 +42,7 @@ impl Card {
 
     fn check(&self, size: u64) -> Result<()> {
         ensure!(
-            size > 0 && size <= self.bytes && size.is_multiple_of(self.block),
+            size > 0 && size <= self.bytes && size.is_multiple_of(512),
             "The image does not fit this card or its sector size."
         );
         ensure!(
@@ -77,14 +75,14 @@ fn candidate(disk: &str, info: &Value, id: u64) -> Option<Card> {
     }
     let bytes = info["TotalSize"].as_u64()?;
     let block = info["DeviceBlockSize"].as_u64()?;
-    if bytes == 0 || !matches!(block, 512 | 4096) {
+    // The exported MBR uses 512-byte logical sectors.
+    if bytes == 0 || block != 512 {
         return None;
     }
     Some(Card {
         disk: disk.into(),
         id,
         bytes,
-        block,
         name: info["MediaName"].as_str()?.to_owned(),
     })
 }
@@ -201,7 +199,7 @@ fn transfer(
     mut dest: impl Write,
     bytes: u64,
     phase: &str,
-    progress: &impl Fn(String),
+    progress: &impl Fn((String, Option<u8>)),
 ) -> Result<String> {
     let mut buf = vec![0; 4 * 1024 * 1024];
     let mut digest = Sha256::new();
@@ -210,7 +208,7 @@ fn transfer(
     while done < bytes {
         let percent = done * 100 / bytes;
         if last != Some(percent) {
-            progress(format!("{phase}… {percent}%"));
+            progress((phase.into(), Some(percent as u8)));
             last = Some(percent);
         }
         let len = (bytes - done).min(buf.len() as u64) as usize;
@@ -219,57 +217,67 @@ fn transfer(
         dest.write_all(&buf[..len])?;
         done += len as u64;
     }
+    progress((phase.into(), Some(100)));
     Ok(format!("{:x}", digest.finalize()))
 }
 
 fn verify(
     file: &mut File,
-    image: &ExportedImage,
-    phase: &str,
-    progress: &impl Fn(String),
+    bytes: u64,
+    expected: &str,
+    progress: &impl Fn((String, Option<u8>)),
 ) -> Result<()> {
     file.rewind()?;
-    let hash = transfer(file, std::io::sink(), image.bytes, phase, progress)?;
+    let hash = transfer(file, std::io::sink(), bytes, "Verifying card", progress)?;
     ensure!(
-        hash == image.sha256,
-        "{phase} failed. The checksum differs from the exported image."
+        hash == expected,
+        "Verification failed. Write the card again before using it."
     );
     Ok(())
 }
 
 pub fn write_card(
-    path: &Path,
-    image: &ExportedImage,
+    batch: &Batch,
+    index: usize,
     card: &Card,
-    progress: impl Fn(String),
+    progress: impl Fn((String, Option<u8>)),
 ) -> Result<()> {
-    let mut source = File::open(path)?;
-    let meta = source.metadata()?;
-    ensure!(
-        meta.is_file() && meta.len() == image.bytes,
-        "Image size changed. Export again."
-    );
-    verify(&mut source, image, "Checking image", &progress)?;
-    source.rewind()?;
-    card.check(image.bytes)?;
-    progress("Unmounting card…".into());
+    let status = |message| progress((message, None));
+    let bytes = batch.images[index].bytes;
+    card.check(bytes)?;
+    let (mut base, data) = batch.card_source(index, &status)?;
+    let expected = transfer(
+        base.stream(&data)?,
+        std::io::sink(),
+        bytes,
+        "Checking image",
+        &progress,
+    )?;
+    card.check(bytes)?;
+    status("Unmounting card…".into());
     diskutil(&["unmountDisk", &card.disk])?;
-    card.check(image.bytes)?;
-    progress("Waiting for administrator approval…".into());
+    card.check(bytes)?;
+    status("Waiting for administrator approval…".into());
     let mut target = open_card(card)?;
-    let hash = transfer(source, &mut target, image.bytes, "Writing card", &progress)
-        .context("Write failed. Do not use this card until rewritten")?;
+    let hash = transfer(
+        base.stream(&data)?,
+        &mut target,
+        bytes,
+        "Writing card",
+        &progress,
+    )
+    .context("Write failed. Do not use this card until rewritten")?;
     ensure!(
-        hash == image.sha256,
-        "Image changed during writing. Export and write again."
+        hash == expected,
+        "Image changed during writing. Write the card again."
     );
-    progress("Flushing card…".into());
+    status("Flushing card…".into());
     if unsafe { flush_disk(target.as_raw_fd()) } != 0 {
         return Err(std::io::Error::last_os_error()).context("Could not flush card");
     }
-    verify(&mut target, image, "Verifying card", &progress)?;
+    verify(&mut target, bytes, &expected, &progress)?;
     drop(target);
-    progress("Ejecting card…".into());
+    status("Ejecting card…".into());
     let name = CString::new(card.disk.as_str())?;
     ensure!(
         unsafe { media_id(name.as_ptr()) } == card.id,
@@ -282,18 +290,15 @@ pub fn write_card(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::image::Board;
+    use crate::{image::Board, provision};
 
     #[test]
     fn passes_open_file_after_sender_exits() -> Result<()> {
         unsafe extern "C" {
             fn pass_fd(sock: i32, fd: i32) -> i32;
         }
-        let dir = tempfile::tempdir_in("/private/tmp")?;
-        let path = dir.path().join("test");
-        let listener = UnixListener::bind(&path)?;
+        let (sender, socket) = std::os::unix::net::UnixStream::pair()?;
         {
-            let sender = std::os::unix::net::UnixStream::connect(&path)?;
             let mut source = tempfile::tempfile()?;
             source.write_all(b"example")?;
             source.rewind()?;
@@ -302,7 +307,7 @@ mod tests {
                 0
             );
         }
-        let (socket, _) = listener.accept()?;
+        drop(sender);
         let fd = unsafe { receive_disk(socket.as_raw_fd()) };
         assert!(fd >= 0);
         let mut file = unsafe { File::from_raw_fd(fd) };
@@ -341,26 +346,89 @@ mod tests {
     #[test]
     fn checks_written_range_and_detects_corruption() -> Result<()> {
         let bytes = vec![42u8; 4194304 + 512];
-        let image = ExportedImage {
-            name: "test".into(),
-            board: Board::Pi4,
-            hostname: None,
-            filename: "test.img".into(),
-            bytes: bytes.len() as u64,
-            sha256: format!("{:x}", Sha256::digest(&bytes)),
-        };
+        let size = bytes.len() as u64;
+        let expected = format!("{:x}", Sha256::digest(&bytes));
         let mut file = tempfile::tempfile()?;
-        file.set_len(image.bytes + 512)?;
+        file.set_len(size + 512)?;
         assert_eq!(
-            transfer(&bytes[..], &mut file, image.bytes, "write", &drop)?,
-            image.sha256
+            transfer(&bytes[..], &mut file, size, "write", &drop)?,
+            expected
         );
-        verify(&mut file, &image, "verify", &drop)?;
+        verify(&mut file, size, &expected, &drop)?;
         file.rewind()?;
         file.write_all(&[0])?;
-        assert!(verify(&mut file, &image, "verify", &drop).is_err());
+        assert!(verify(&mut file, size, &expected, &drop).is_err());
         file.set_len(512)?;
-        assert!(verify(&mut file, &image, "verify", &drop).is_err());
+        assert!(verify(&mut file, size, &expected, &drop).is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Zero 2 W base, generated media and installer tools"]
+    fn direct_stream_matches_saved_image() -> Result<()> {
+        use std::io::Seek;
+        let board = Board::Zero2w;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../media/player-a.mp4");
+        let clip = provision::inspect_clip(&path, |_| {})?;
+        let request = provision::ExportRequest {
+            base_images: [(board, std::env::var("VIDEO_SYNC_TEST_BASE")?.into())].into(),
+            players: ["west", "east"]
+                .map(|name| provision::Player {
+                    name: name.into(),
+                    board,
+                    video: clip.clone(),
+                })
+                .into(),
+            network: provision::Network::Wifi(provision::Wifi {
+                country: "AU".into(),
+                ssid: "test".into(),
+                password: "test-pass".into(),
+                hidden: false,
+            }),
+        };
+        let (batch, _) = provision::prepare(request, &drop)?;
+        let (mut base, data) = batch.card_source(0, &drop)?;
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("reference.img");
+        let bytes = base.write(&data, &path)?;
+        assert_eq!(batch.images[0].bytes, bytes);
+        let expected = crate::image::sha256(&File::open(&path)?)?;
+        let mut target = tempfile::tempfile()?;
+        let updates = std::cell::RefCell::new(Vec::new());
+        let report = |event| updates.borrow_mut().push(event);
+        assert_eq!(
+            transfer(
+                base.stream(&data)?,
+                std::io::sink(),
+                bytes,
+                "Checking image",
+                &report
+            )?,
+            expected
+        );
+        assert_eq!(
+            transfer(
+                base.stream(&data)?,
+                &mut target,
+                bytes,
+                "Writing card",
+                &report
+            )?,
+            expected
+        );
+        verify(&mut target, bytes, &expected, &report)?;
+        assert_eq!(target.stream_position()?, bytes);
+        for stage in ["Checking image", "Writing card", "Verifying card"] {
+            let values: Vec<_> = updates
+                .borrow()
+                .iter()
+                .filter(|(name, _)| name == stage)
+                .map(|(_, p)| p.unwrap())
+                .collect();
+            assert_eq!(values.first(), Some(&0));
+            assert_eq!(values.last(), Some(&100));
+            assert!(values.windows(2).all(|a| a[0] < a[1]));
+        }
         Ok(())
     }
 

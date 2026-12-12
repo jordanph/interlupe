@@ -1,6 +1,6 @@
 # Video Sync Installer
 
-The macOS app builds one SD card image per player from Raspberry Pi Zero 2 W and Pi 4 Model B Buildroot bases. One batch can contain both models.
+The macOS app writes SD cards directly or saves one image file per player from Raspberry Pi Zero 2 W and Pi 4 Model B Buildroot bases. One batch can contain both models.
 
 ## Build and run
 
@@ -39,12 +39,23 @@ PATH="$(brew --prefix e2fsprogs)/sbin:$PATH" \
 
    When you continue, choose **Skip Test** if you’re away from the network. If you’re nearby, **Test Wi-Fi** checks for a matching 2.4 GHz WPA2 Personal network, then disconnects your Mac from Wi-Fi and tries to join with the entered password. You may need to reconnect to your previous network manually. If the test fails, edit the details or select **Continue** to retry or skip. The test checks the Mac’s connection only.
 
-3. In **Image files**, select the bases for the models in your batch. Use `artifacts/boot-image/sdcard.img` for Zero 2 W and `artifacts/boot-image/pi4/sdcard.img` for Pi 4 Model B. Choose an export folder.
-4. In **Review**, check the player assignments and output location, then select **Create images**. The installer checks each base and verifies that the copied videos match the ones validated in **Players**. If a video changed, select it again. The installer creates a new folder with one image per player and `SHA256SUMS`. Each exported data partition uses the selected video’s size plus 5% and 64 MiB of headroom, rounded up to a whole MiB.
-5. Insert a card and select **Choose SD card** beside its player. The installer lists writable, removable SD and USB media. Other USB drives can appear. Disconnect unrelated drives and check the disk identifier and capacity. Keep the exports on a separate drive.
-6. Select **Erase and write…**, confirm the entire disk can be erased and approve administrator access in macOS. The installer checks the exported image, unmounts the card, writes it, then reads back the image and compares its SHA-256 checksum. Leave the card connected until **Card verified and ejected** appears. If a write or verification fails, write the card again before using it.
-7. Label the card with its player name and repeat with a separate card for each player. Insert each card in its assigned Pi and attach HDMI before powering on.
+3. In **Output**, select **Write SD cards** (default) or **Save image files**. Select the bases for the models in your batch. Use `artifacts/boot-image/sdcard.img` for Zero 2 W and `artifacts/boot-image/pi4/sdcard.img` for Pi 4 Model B. Only file export needs an output folder.
+4. In **Review**, check the players, connection and output. The installer checks the base image for each board and verifies each copied video against its earlier validation. If a video changed, select it again.
 
-Raspberry Pi Imager is optional. If your reader reports fixed media and the installer cannot list it, you can still use **Use custom** in Imager with the exported `.img` and skip OS customisation.
+### Write SD cards
 
-For networked players, the installer adds the same 12-hex-character UUID suffix to the network names in a batch. A player labelled `video-a` might be reachable as `video-a-6c1eb98504a2.local`. All cards in a batch share the same peer list. Keep the original images if you need to replace a card later, or export and replace the whole set together to get a new set of addresses. The LAN must pass local multicast and allow the players to reach one another over TCP. Guest networks with client isolation cannot run a multi-player installation.
+1. Select **Continue to SD cards**. Choose the player, insert its card and select **Refresh** if necessary. Other removable USB drives can appear. Keep source files on a separate drive, disconnect unrelated drives and check the disk identifier and capacity.
+2. Select **Erase and write…**, confirm the entire disk can be erased and approve administrator access in macOS. The installer assembles the image as it streams it to the card. It reads the card back and checks the SHA-256 digest against the original stream. Leave the card connected until verification and ejection finish. If a write or verification fails, write the card again before using it.
+3. Remove the ejected card and label it with its player name. Insert a fresh card for the next player. Keep the wizard open on this step until the whole set is finished. You can write another copy for any player in the current set.
+
+This mode saves no complete `.img` files. Allow temporary space on the Mac for one copied video and its ext4 data partition at a time. The partition size is the video size plus 5% and 64 MiB, rounded up to a whole MiB. The installer removes the temporary files after each operation.
+
+### Save image files
+
+Choose an export folder in **Output** and select **Create images** in **Review**. The installer creates a new folder with one `.img` per player and `SHA256SUMS`. Keep the files private if using Wi-Fi. To flash them later, choose **Use custom** in Raspberry Pi Imager and skip OS customisation.
+
+### Using the cards
+
+Insert each card in its assigned Pi and attach HDMI before powering on.
+
+For networked players, the installer adds the same 12-hex-character UUID suffix to the network names in a batch. A player labelled `video-a` might be reachable as `video-a-6c1eb98504a2.local`. All cards in a batch share the same peer list. If you need replacements after closing the wizard, use saved image files or rewrite the entire set together to get matching addresses. The LAN must pass local multicast and allow the players to reach one another over TCP. Guest networks with client isolation cannot run a multi-player installation.

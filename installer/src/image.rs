@@ -121,35 +121,43 @@ impl Base {
         Ok(&label == b"vs-ethernet\0\0\0\0\0")
     }
 
-    pub fn write(&mut self, data: &File, path: &Path) -> Result<u64> {
-        let data_size = data.metadata()?.len();
+    pub fn image_size(&self, data_size: u64) -> Result<u64> {
         ensure!(data_size.is_multiple_of(SECTOR), "unaligned data partition");
         let sectors = data_size / SECTOR;
         ensure!(
             self.data_start + sectors <= u64::from(u32::MAX),
             "video exceeds the SD image format's capacity"
         );
+        Ok(self.data_start * SECTOR + data_size)
+    }
+
+    // Recreate the same logical disk for file export, checksum and raw card I/O.
+    pub fn stream<'a>(&'a mut self, mut data: &'a File) -> Result<impl Read + 'a> {
+        let size = data.metadata()?.len();
+        self.image_size(size)?;
         let mut mbr = self.mbr;
         mbr[DATA_ENTRY + 12..DATA_ENTRY + 16]
-            .copy_from_slice(&u32::try_from(sectors)?.to_le_bytes());
+            .copy_from_slice(&u32::try_from(size / SECTOR)?.to_le_bytes());
+        self.file.seek(SeekFrom::Start(SECTOR))?;
+        data.rewind()?;
+        Ok(io::Cursor::new(mbr)
+            .chain((&self.file).take((self.data_start - 1) * SECTOR))
+            .chain(data.take(size)))
+    }
+
+    pub fn write(&mut self, data: &File, path: &Path) -> Result<u64> {
+        let bytes = self.image_size(data.metadata()?.len())?;
         let mut output = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(path)?;
-        output.write_all(&mbr)?;
-        self.file.seek(SeekFrom::Start(SECTOR))?;
-        let boot_and_system = (self.data_start - 1) * SECTOR;
         ensure!(
-            io::copy(&mut (&self.file).take(boot_and_system), &mut output)? == boot_and_system,
-            "the base image changed during export"
-        );
-        ensure!(
-            io::copy(&mut data.take(data_size), &mut output)? == data_size,
-            "the data partition changed during export"
+            io::copy(&mut self.stream(data)?, &mut output)? == bytes,
+            "the image source changed during export"
         );
         output.sync_all()?;
-        Ok(self.data_start * SECTOR + data_size)
+        Ok(bytes)
     }
 }
 
@@ -169,18 +177,23 @@ impl Ext4 {
         })
     }
 
-    pub fn format(
-        &self,
-        content: &Path,
-        video_size: u64,
-        workspace: &Path,
-    ) -> Result<NamedTempFile> {
+    pub fn size(video_size: u64) -> Result<u64> {
         // Allow for the ext4 journal, metadata and a little writable state on the Pi.
         let size = (video_size + video_size / 20 + 64 * MIB).div_ceil(MIB) * MIB;
         ensure!(
             size / SECTOR <= u64::from(u32::MAX) - 1024 * 1024,
             "video is too large"
         );
+        Ok(size)
+    }
+
+    pub fn format(
+        &self,
+        content: &Path,
+        video_size: u64,
+        workspace: &Path,
+    ) -> Result<NamedTempFile> {
+        let size = Self::size(video_size)?;
         let data = NamedTempFile::new_in(workspace)?;
         data.as_file().set_len(size)?;
         run(Command::new(&self.mke2fs)

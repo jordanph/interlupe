@@ -4,6 +4,7 @@ mod wifi_test;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use gpui::{App, AppContext, Context, Entity, ScrollHandle, Window, point, px};
@@ -24,6 +25,18 @@ enum Step {
     Network,
     Files,
     Review,
+    Write,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Output {
+    Cards,
+    Files,
+}
+
+enum Prepared {
+    Cards(Arc<provision::Batch>),
+    Files(ExportResult),
 }
 
 struct PlayerDraft {
@@ -75,7 +88,12 @@ pub struct Wizard {
     progress: Option<String>,
     error: Option<String>,
     result: Option<ExportResult>,
-    targets: Option<(usize, Vec<Card>)>,
+    output: Output,
+    batch: Option<Arc<provision::Batch>>,
+    active: usize,
+    targets: Option<Vec<Card>>,
+    writing: Option<String>,
+    percent: Option<u8>,
     confirmed_writes: BTreeSet<usize>,
 }
 
@@ -103,7 +121,12 @@ impl Wizard {
             progress: None,
             error: None,
             result: None,
+            output: Output::Cards,
+            batch: None,
+            active: 0,
             targets: None,
+            writing: None,
+            percent: None,
             confirmed_writes: BTreeSet::new(),
         };
         wizard.add_player(window, cx);
@@ -166,10 +189,17 @@ impl Wizard {
     }
 
     fn steps(&self) -> &'static [Step] {
-        if self.players.len() == 1 {
-            &[Step::Players, Step::Files, Step::Review]
-        } else {
-            &[Step::Players, Step::Network, Step::Files, Step::Review]
+        match (self.players.len() == 1, self.output) {
+            (true, Output::Cards) => &[Step::Players, Step::Files, Step::Review, Step::Write],
+            (false, Output::Cards) => &[
+                Step::Players,
+                Step::Network,
+                Step::Files,
+                Step::Review,
+                Step::Write,
+            ],
+            (true, Output::Files) => &[Step::Players, Step::Files, Step::Review],
+            (false, Output::Files) => &[Step::Players, Step::Network, Step::Files, Step::Review],
         }
     }
 
@@ -241,8 +271,7 @@ impl Wizard {
                 .find(|board| !self.bases.contains_key(board))
                 .map(|board| format!("Choose the {} base image.", board.label()))
                 .or_else(|| {
-                    self.destination
-                        .is_none()
+                    (self.output == Output::Files && self.destination.is_none())
                         .then(|| "Choose an export folder.".into())
                 }),
             _ => None,
@@ -250,7 +279,30 @@ impl Wizard {
     }
 
     fn navigate(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() || self.step == step {
+        if self.busy() || self.step == step || step == Step::Write {
+            return;
+        }
+        if self.step == Step::Write && !self.confirmed_writes.is_empty() && self.players.len() > 1 {
+            let dialog=rfd::AsyncMessageDialog::new().set_parent(window)
+                .set_title("Leave this set of cards?")
+                .set_description("Going back creates a new set of player addresses. To keep the cards in sync, finish this set now or rewrite all players together later.")
+                .set_buttons(rfd::MessageButtons::OkCancelCustom("Stay".into(),"Leave set".into()));
+            self.dialog_open = true;
+            cx.notify();
+            cx.spawn_in(window, async move |wizard, cx| {
+                let leave =
+                    dialog.show().await == rfd::MessageDialogResult::Custom("Leave set".into());
+                let _ = cx.update(|window, cx| {
+                    let _ = wizard.update(cx, |wizard, cx| {
+                        wizard.dialog_open = false;
+                        if leave {
+                            wizard.enter_step(step, window, cx);
+                        }
+                        cx.notify();
+                    });
+                });
+            })
+            .detach();
             return;
         }
         if self.step == Step::Network && step > self.step && self.connection == Connection::Wifi {
@@ -271,6 +323,8 @@ impl Wizard {
         self.error = None;
         self.show_validation = false;
         self.result = None;
+        self.batch = None;
+        self.active = 0;
         self.targets = None;
         self.confirmed_writes.clear();
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -376,6 +430,7 @@ impl Wizard {
         if self.busy() {
             return;
         }
+        self.active = index;
         self.targets = None;
         self.error = None;
         self.progress = Some("Looking for removable cards…".into());
@@ -386,7 +441,7 @@ impl Wizard {
             let _ = wizard.update(cx, |wizard, cx| {
                 wizard.progress = None;
                 match result {
-                    Ok(cards) => wizard.targets = Some((index, cards)),
+                    Ok(cards) => wizard.targets = Some(cards),
                     Err(error) => wizard.error = Some(format!("{error:#}")),
                 }
                 cx.notify();
@@ -405,14 +460,15 @@ impl Wizard {
         if self.busy() {
             return;
         }
-        let Some(result) = &self.result else { return };
-        let image = result.images[index].clone();
-        let path = result.directory.join(&image.filename);
+        let Some(batch) = self.batch.clone() else {
+            return;
+        };
+        let image = &batch.images[index];
         let dialog = rfd::AsyncMessageDialog::new().set_parent(window)
             .set_level(rfd::MessageLevel::Warning)
             .set_title("Erase this entire disk?")
-            .set_description(format!("All partitions and data on {} will be lost.\n\nWrite {} for {} ({})? Check the disk identifier and capacity before continuing.",
-                card.label(),image.filename,image.name,image.board.label()))
+            .set_description(format!("All partitions and data on {} will be lost.\n\nWrite the image for {} ({})? Check the disk identifier and capacity before continuing.",
+                card.label(),image.name,image.board.label()))
             .set_buttons(rfd::MessageButtons::OkCancelCustom("Cancel".into(),"Erase and write".into()));
         self.dialog_open = true;
         self.error = None;
@@ -425,6 +481,8 @@ impl Wizard {
                     wizard.dialog_open = false;
                     if approved {
                         wizard.targets = None;
+                        wizard.writing = Some(card.label());
+                        wizard.scroll.set_offset(point(px(0.), px(0.)));
                         wizard.progress = Some("Preparing card…".into());
                     }
                     cx.notify();
@@ -436,19 +494,22 @@ impl Wizard {
             }
             let (send, receive) = async_channel::unbounded();
             let job = cx.background_spawn(async move {
-                flash::write_card(&path, &image, &card, move |message| {
+                flash::write_card(&batch, index, &card, move |message| {
                     let _ = send.try_send(message);
                 })
             });
-            while let Ok(message) = receive.recv().await {
+            while let Ok((message, percent)) = receive.recv().await {
                 let _ = wizard.update(cx, |wizard, cx| {
                     wizard.progress = Some(message);
+                    wizard.percent = percent;
                     cx.notify();
                 });
             }
             let result = job.await;
             let _ = wizard.update(cx, |wizard, cx| {
                 wizard.progress = None;
+                wizard.writing = None;
+                wizard.percent = None;
                 match result {
                     Ok(()) => {
                         wizard.confirmed_writes.insert(index);
@@ -462,7 +523,7 @@ impl Wizard {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() || self.result.is_some() {
+        if self.busy() || self.result.is_some() || self.batch.is_some() {
             return;
         }
         if self.step != Step::Review {
@@ -487,7 +548,6 @@ impl Wizard {
 
         let request = ExportRequest {
             base_images: self.bases.clone(),
-            destination: self.destination.clone().expect("validated export folder"),
             players: self
                 .players
                 .iter()
@@ -516,13 +576,22 @@ impl Wizard {
             },
         };
         self.error = None;
-        self.progress = Some("Preparing export…".into());
+        let destination = match self.output {
+            Output::Cards => None,
+            Output::Files => Some(self.destination.clone().expect("validated folder")),
+        };
+        self.progress = Some("Checking setup…".into());
         cx.notify();
         let (send, receive) = async_channel::unbounded();
         let export = cx.background_spawn(async move {
-            provision::export(request, move |message| {
+            let report = move |message| {
                 let _ = send.try_send(message);
-            })
+            };
+            match destination {
+                Some(folder) => provision::export(request, &folder, report).map(Prepared::Files),
+                None => provision::prepare(request, &report)
+                    .map(|(batch, _)| Prepared::Cards(Arc::new(batch))),
+            }
         });
         cx.spawn_in(window, async move |wizard, cx| {
             while let Ok(message) = receive.recv().await {
@@ -536,7 +605,13 @@ impl Wizard {
                 let _ = wizard.update(cx, |wizard, cx| {
                     wizard.progress = None;
                     match result {
-                        Ok(result) => {
+                        Ok(Prepared::Cards(batch)) => {
+                            wizard.step = Step::Write;
+                            wizard.batch = Some(batch);
+                            wizard.scroll.set_offset(point(px(0.), px(0.)));
+                            wizard.scan_cards(0, cx);
+                        }
+                        Ok(Prepared::Files(result)) => {
                             wizard.password = Self::password_input(window, cx);
                             wizard.result = Some(result);
                             wizard.scroll.set_offset(point(px(0.), px(0.)));

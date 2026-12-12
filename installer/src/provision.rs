@@ -16,7 +16,6 @@ use crate::image::{self, Base, Board, Ext4};
 
 pub struct ExportRequest {
     pub base_images: BTreeMap<Board, PathBuf>,
-    pub destination: PathBuf,
     pub players: Vec<Player>,
     pub network: Network,
 }
@@ -164,7 +163,30 @@ pub fn valid_name(name: &str) -> bool {
         && !name.ends_with('-')
 }
 
-pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<ExportResult> {
+pub struct Batch {
+    pub images: Vec<PlannedImage>,
+    suffix: String,
+    cluster: Vec<u8>,
+    wifi: Option<String>,
+    ethernet: bool,
+    ext4: Ext4,
+    frames: u32,
+}
+
+pub struct PlannedImage {
+    pub name: String,
+    pub board: Board,
+    pub hostname: Option<String>,
+    pub filename: String,
+    pub bytes: u64,
+    base: PathBuf,
+    video: Clip,
+}
+
+pub fn prepare(
+    request: ExportRequest,
+    progress: &impl Fn(String),
+) -> Result<(Batch, BTreeMap<Board, Base>)> {
     ensure!(
         (1..=16).contains(&request.players.len()),
         "choose 1–16 players"
@@ -201,7 +223,6 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
             first_player.name
         );
     }
-    ensure!(request.destination.is_dir(), "choose an export folder");
     let ext4 = Ext4::find()?;
     let boards: BTreeSet<_> = request.players.iter().map(|player| player.board).collect();
     let mut bases = BTreeMap::new();
@@ -237,22 +258,6 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
             )
         })
         .collect();
-    let staging = tempfile::Builder::new()
-        .prefix(".video-sync-")
-        .tempdir_in(&request.destination)
-        .context("create a temporary export folder")?;
-    let workspace = tempfile::tempdir_in(staging.path())?;
-
-    for player in &request.players {
-        progress(format!("Copying the video for {}…", player.name));
-        let content = workspace.path().join(&player.name);
-        fs::create_dir_all(content.join("media"))?;
-        player
-            .video
-            .copy_to(&content.join("media/loop.mp4"))
-            .with_context(|| format!("copy the video for {}", player.name))?;
-    }
-
     let cluster = serde_json::to_vec_pretty(&serde_json::json!({
         "peers": peers,
         "fps": 30,
@@ -261,17 +266,54 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
         "lead": 3
     }))?;
     let mut images = Vec::new();
-    for player in &request.players {
-        progress(format!("Creating the SD image for {}…", player.name));
-        let content = workspace.path().join(&player.name);
+    for player in request.players {
         let hostname = format!("{}-{suffix}", player.name);
-        fs::write(content.join("cluster.json"), &cluster)?;
+        let bytes = bases[&player.board]
+            .image_size(Ext4::size(fs::metadata(&player.video.path)?.len())?)?;
+        images.push(PlannedImage {
+            name: player.name,
+            board: player.board,
+            hostname: (!offline).then(|| format!("{hostname}.local")),
+            filename: format!("{hostname}-{}.img", player.board.slug()),
+            bytes,
+            video: player.video,
+            base: request.base_images[&player.board].clone(),
+        });
+    }
+    Ok((
+        Batch {
+            images,
+            cluster,
+            wifi,
+            ethernet,
+            ext4,
+            frames,
+            suffix: suffix.into(),
+        },
+        bases,
+    ))
+}
+
+impl Batch {
+    fn data(
+        &self,
+        player: &PlannedImage,
+        workspace: &tempfile::TempDir,
+        progress: &impl Fn(String),
+    ) -> Result<File> {
+        progress(format!("Copying the video for {}…", player.name));
+        let content = workspace.path().join(&player.name);
+        fs::create_dir_all(content.join("media"))?;
+        player.video.copy_to(&content.join("media/loop.mp4"))?;
+        progress(format!("Building the data partition for {}…", player.name));
+        let hostname = format!("{}-{}", player.name, self.suffix);
+        fs::write(content.join("cluster.json"), &self.cluster)?;
         fs::write(content.join("node"), format!("{}\n", player.name))?;
         fs::write(content.join("hostname"), format!("{hostname}\n"))?;
-        if ethernet {
+        if self.ethernet {
             File::create(content.join("ethernet"))?;
         }
-        if let Some(config) = &wifi {
+        if let Some(config) = &self.wifi {
             OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -280,33 +322,70 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
                 .write_all(config.as_bytes())?;
         }
         let video_size = fs::metadata(content.join("media/loop.mp4"))?.len();
-        let data = ext4
+        let data = self
+            .ext4
             .format(&content, video_size, workspace.path())
             .with_context(|| format!("build the data partition for {}", player.name))?;
-        let filename = format!("{hostname}-{}.img", player.board.slug());
-        let path = staging.path().join(&filename);
+        Ok(data.into_file())
+    }
+
+    pub fn card_source(&self, index: usize, progress: &impl Fn(String)) -> Result<(Base, File)> {
+        let player = &self.images[index];
+        progress("Checking base image…".into());
+        let mut base = Base::open(&player.base, player.board)?;
+        ensure!(
+            !self.ethernet || base.supports_ethernet()?,
+            "Base no longer supports Ethernet"
+        );
+        let workspace = tempfile::tempdir()?;
+        let data = self.data(player, &workspace, progress)?;
+        ensure!(
+            base.image_size(data.metadata()?.len())? == player.bytes,
+            "Image size changed. Review setup again."
+        );
+        Ok((base, data))
+    }
+}
+
+pub fn export(
+    request: ExportRequest,
+    destination: &Path,
+    progress: impl Fn(String),
+) -> Result<ExportResult> {
+    ensure!(destination.is_dir(), "choose an export folder");
+    let (batch, mut bases) = prepare(request, &progress)?;
+    let suffix = &batch.suffix;
+    let frames = batch.frames;
+    let staging = tempfile::Builder::new()
+        .prefix(".video-sync-")
+        .tempdir_in(destination)
+        .context("create a temporary export folder")?;
+    let mut images = vec![];
+    for player in &batch.images {
+        let workspace = tempfile::tempdir_in(staging.path())?;
+        let data = batch.data(player, &workspace, &progress)?;
+        progress(format!("Saving the image for {}…", player.name));
+        let path = staging.path().join(&player.filename);
         let bytes = bases
             .get_mut(&player.board)
             .context("missing verified base image")?
-            .write(data.as_file(), &path)
+            .write(&data, &path)
             .with_context(|| format!("assemble the SD image for {}", player.name))?;
         images.push(ExportedImage {
             name: player.name.clone(),
             board: player.board,
-            hostname: (!offline).then(|| format!("{hostname}.local")),
-            filename,
+            hostname: player.hostname.clone(),
+            filename: player.filename.clone(),
             bytes,
             sha256: image::sha256(&File::open(path)?)?,
         });
     }
-
-    workspace.close()?;
     let mut checksums = File::create(staging.path().join("SHA256SUMS"))?;
     for image in &images {
         writeln!(checksums, "{}  {}", image.sha256, image.filename)?;
     }
     checksums.sync_all()?;
-    let directory = request.destination.join(format!("video-sync-{suffix}"));
+    let directory = destination.join(format!("video-sync-{suffix}"));
     ensure!(!directory.exists(), "export folder already exists");
     fs::rename(staging.path(), &directory).context("publish the completed images")?;
     Ok(ExportResult {
@@ -474,10 +553,10 @@ mod tests {
         let result = export(
             ExportRequest {
                 base_images,
-                destination: destination.path().into(),
                 network,
                 players,
             },
+            destination.path(),
             |_| {},
         )?;
 
