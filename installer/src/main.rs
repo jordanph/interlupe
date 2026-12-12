@@ -1,3 +1,4 @@
+mod flash;
 mod image;
 mod provision;
 mod wizard;
@@ -30,6 +31,7 @@ impl AssetSource for Assets {
 }
 
 fn main() {
+    flash::handle_helper();
     Application::new().with_assets(Assets).run(|cx| {
         gpui_component::init(cx);
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);

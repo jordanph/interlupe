@@ -1,10 +1,10 @@
 //! Full media validation for installation and stream metadata for player startup.
 use std::{
-    io::Read,
+    io::{BufRead, BufReader, Read},
     path::Path,
     process::{Command, Stdio},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -180,11 +180,65 @@ pub fn inspect(path: &Path, deadline: f64) -> Result<Media> {
             "-show_entries",
             "stream=codec_name,width,height,avg_frame_rate,r_frame_rate:frame=best_effort_timestamp_time,key_frame,pict_type",
         ],
+        None,
     )?)
 }
 
 /// Validate a clip against the shared Zero 2 W and Pi 4 installation profile.
 pub fn inspect_zero2w(ffprobe: &Path, path: &Path, deadline: f64) -> Result<Media> {
+    inspect_installation_clip(ffprobe, path, deadline, None)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FrameScanProgress {
+    pub frames_scanned: usize,
+    pub indexed_frames: Option<usize>,
+}
+
+/// Validate the installation clip and report how many frames ffprobe has scanned.
+pub fn inspect_zero2w_with_progress(
+    ffprobe: &Path,
+    path: &Path,
+    deadline: f64,
+    mut report: impl FnMut(FrameScanProgress) + Send + 'static,
+) -> Result<Media> {
+    let indexed_frames = probe(
+        ffprobe,
+        path,
+        deadline,
+        false,
+        &["-show_entries", "stream=nb_frames"],
+        None,
+    )
+    .ok()
+    .and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
+    .and_then(|data| data["streams"][0]["nb_frames"].as_str()?.parse().ok())
+    .filter(|count| *count > 0);
+    report(FrameScanProgress {
+        frames_scanned: 0,
+        indexed_frames,
+    });
+    inspect_installation_clip(
+        ffprobe,
+        path,
+        deadline,
+        Some(Box::new(move |frames_scanned| {
+            report(FrameScanProgress {
+                frames_scanned,
+                indexed_frames,
+            });
+        })),
+    )
+}
+
+type ReportFrames = Box<dyn FnMut(usize) + Send>;
+
+fn inspect_installation_clip(
+    ffprobe: &Path,
+    path: &Path,
+    deadline: f64,
+    report: Option<ReportFrames>,
+) -> Result<Media> {
     let data = probe(
         ffprobe,
         path,
@@ -196,6 +250,7 @@ pub fn inspect_zero2w(ffprobe: &Path, path: &Path, deadline: f64) -> Result<Medi
             "-show_entries",
             "format=format_name:format_tags=major_brand:stream=codec_name,width,height,avg_frame_rate,r_frame_rate,pix_fmt:frame=best_effort_timestamp_time,key_frame,pict_type",
         ],
+        report,
     )?;
     let probe: Probe = serde_json::from_slice(&data).context("invalid ffprobe output")?;
     ensure!(
@@ -233,6 +288,7 @@ pub fn read_stream(path: &Path, deadline: f64, session_frames: u32) -> Result<Me
                 "-show_entries",
                 "stream=codec_name,width,height,avg_frame_rate,r_frame_rate,nb_frames",
             ],
+            None,
         )?,
         session_frames,
     )
@@ -245,6 +301,7 @@ fn probe(
     deadline: f64,
     reject_frame_errors: bool,
     options: &[&str],
+    report: Option<ReportFrames>,
 ) -> Result<Vec<u8>> {
     ensure!(monotonic() < deadline, "media validation startup timeout");
     let mut child = Command::new(ffprobe)
@@ -259,10 +316,7 @@ fn probe(
     const LIMIT: u64 = 64 * 1024 * 1024;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
-    let output = thread::spawn(move || {
-        let mut data = Vec::new();
-        stdout.take(LIMIT + 1).read_to_end(&mut data).map(|_| data)
-    });
+    let output = thread::spawn(move || read_probe_output(stdout.take(LIMIT + 1), report));
     let errors = thread::spawn(move || {
         let mut data = Vec::new();
         stderr.take(16_385).read_to_end(&mut data).map(|_| data)
@@ -298,6 +352,41 @@ fn probe(
         "ffprobe failed: {}",
         String::from_utf8_lossy(&errors)
     );
+    Ok(data)
+}
+
+fn read_probe_output(
+    mut output: impl Read,
+    report: Option<ReportFrames>,
+) -> std::io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    if let Some(mut report) = report {
+        let mut output = BufReader::new(output);
+        let mut frames_scanned = 0;
+        let mut last_report = Instant::now();
+        let mut reported_frames = 0;
+        let mut line_start = 0;
+        while output.read_until(b'\n', &mut data)? != 0 {
+            // ffprobe's JSON writer puts each selected frame's key_frame field on its own line.
+            if data[line_start..]
+                .trim_ascii_start()
+                .starts_with(b"\"key_frame\":")
+            {
+                frames_scanned += 1;
+                if last_report.elapsed() >= Duration::from_millis(100) {
+                    report(frames_scanned);
+                    reported_frames = frames_scanned;
+                    last_report = Instant::now();
+                }
+            }
+            line_start = data.len();
+        }
+        if frames_scanned > reported_frames {
+            report(frames_scanned);
+        }
+    } else {
+        output.read_to_end(&mut data)?;
+    }
     Ok(data)
 }
 

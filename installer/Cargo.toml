@@ -21,3 +21,6 @@ video-sync = { path = ".." }
 
 [profile.dev.package.sha2]
 opt-level = 3
+
+[build-dependencies]
+cc = "1"

@@ -239,6 +239,11 @@ fn run(command: &mut Command) -> Result<std::process::Output> {
 }
 
 pub fn find_tool(name: &str, install: &str) -> Result<PathBuf> {
+    let executable = std::env::current_exe().ok();
+    let bundled = executable
+        .as_deref()
+        .and_then(Path::parent)
+        .filter(|dir| dir.ends_with("Contents/MacOS"));
     let path = std::env::var_os("PATH").unwrap_or_default();
     let homebrew = [
         "/opt/homebrew/bin",
@@ -246,7 +251,10 @@ pub fn find_tool(name: &str, install: &str) -> Result<PathBuf> {
         "/usr/local/bin",
         "/usr/local/opt/e2fsprogs/sbin",
     ];
-    std::env::split_paths(&path)
+    bundled
+        .into_iter()
+        .map(Path::to_path_buf)
+        .chain(std::env::split_paths(&path))
         .chain(homebrew.into_iter().map(PathBuf::from))
         .map(|dir| dir.join(name))
         .find(|path| path.is_file())

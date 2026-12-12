@@ -30,7 +30,7 @@ pub enum Network {
 pub struct Player {
     pub name: String,
     pub board: Board,
-    pub video: PathBuf,
+    pub video: Clip,
 }
 
 pub struct Wifi {
@@ -40,7 +40,10 @@ pub struct Wifi {
     pub hidden: bool,
 }
 
+#[derive(Clone)]
 pub struct Clip {
+    path: PathBuf,
+    sha256: String,
     pub fps: u32,
     pub frames: u32,
     pub width: u32,
@@ -54,6 +57,7 @@ pub struct ExportResult {
     pub images: Vec<ExportedImage>,
 }
 
+#[derive(Clone)]
 pub struct ExportedImage {
     pub name: String,
     pub board: Board,
@@ -63,20 +67,38 @@ pub struct ExportedImage {
     pub sha256: String,
 }
 
-pub fn inspect_clip(path: &Path) -> Result<Clip> {
+pub fn inspect_clip(
+    path: &Path,
+    report: impl FnMut(media::FrameScanProgress) + Send + 'static,
+) -> Result<Clip> {
     ensure!(path.is_file(), "select a local MP4 file");
     let ffprobe = image::find_tool("ffprobe", "brew install ffmpeg")?;
-    inspect(&ffprobe, path)
-}
-
-fn inspect(ffprobe: &Path, path: &Path) -> Result<Clip> {
-    let media = media::inspect_zero2w(ffprobe, path, monotonic() + 2400.0)?;
+    let sha256 = image::sha256(&File::open(path)?)?;
+    let media = media::inspect_zero2w_with_progress(&ffprobe, path, monotonic() + 2400.0, report)?;
+    ensure!(
+        image::sha256(&File::open(path)?)? == sha256,
+        "video changed during validation. Choose it again"
+    );
     Ok(Clip {
+        path: path.to_owned(),
+        sha256,
         fps: media.fps,
         frames: media.frames,
         width: media.width,
         height: media.height,
     })
+}
+
+impl Clip {
+    fn copy_to(&self, destination: &Path) -> Result<()> {
+        fs::copy(&self.path, destination)?;
+        ensure!(
+            image::sha256(&File::open(destination)?)? == self.sha256,
+            "video changed since validation. Choose it again in Players"
+        );
+        fs::set_permissions(destination, PermissionsExt::from_mode(0o644))?;
+        Ok(())
+    }
 }
 
 impl Wifi {
@@ -157,6 +179,8 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
         Network::Wifi(wifi) => Some(wifi.config()?),
         _ => None,
     };
+    let first_player = &request.players[0];
+    let frames = first_player.video.frames;
     let mut names = BTreeSet::new();
     for player in &request.players {
         ensure!(
@@ -165,13 +189,19 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
         );
         ensure!(names.insert(&player.name), "player names must be unique");
         ensure!(
-            player.video.is_file(),
+            player.video.path.is_file(),
             "choose a local MP4 for {}",
             player.name
         );
+        ensure!(
+            player.video.frames == frames,
+            "{} has {} frames, but {} has {frames}. Export clips with the same frame count.",
+            player.name,
+            player.video.frames,
+            first_player.name
+        );
     }
     ensure!(request.destination.is_dir(), "choose an export folder");
-    let ffprobe = image::find_tool("ffprobe", "brew install ffmpeg")?;
     let ext4 = Ext4::find()?;
     let boards: BTreeSet<_> = request.players.iter().map(|player| player.board).collect();
     let mut bases = BTreeMap::new();
@@ -213,29 +243,16 @@ pub fn export(request: ExportRequest, progress: impl Fn(String)) -> Result<Expor
         .context("create a temporary export folder")?;
     let workspace = tempfile::tempdir_in(staging.path())?;
 
-    let mut frames = None;
     for player in &request.players {
-        progress(format!("Checking every frame for {}…", player.name));
+        progress(format!("Copying the video for {}…", player.name));
         let content = workspace.path().join(&player.name);
         fs::create_dir_all(content.join("media"))?;
-        // Validate the exact bytes that will go on the card.
-        let video = content.join("media/loop.mp4");
-        fs::copy(&player.video, &video)
+        player
+            .video
+            .copy_to(&content.join("media/loop.mp4"))
             .with_context(|| format!("copy the video for {}", player.name))?;
-        fs::set_permissions(&video, PermissionsExt::from_mode(0o644))?;
-        let clip = inspect(&ffprobe, &video)
-            .with_context(|| format!("check the video for {}", player.name))?;
-        let expected = *frames.get_or_insert(clip.frames);
-        ensure!(
-            clip.frames == expected,
-            "{} has {} frames, but {} has {expected}. Export clips with the same frame count.",
-            player.name,
-            clip.frames,
-            request.players[0].name
-        );
     }
 
-    let frames = frames.context("missing player clips")?;
     let cluster = serde_json::to_vec_pretty(&serde_json::json!({
         "peers": peers,
         "fps": 30,
@@ -338,6 +355,34 @@ mod tests {
         assert!(!valid_name("../video"));
     }
 
+    #[test]
+    fn copy_rejects_a_video_changed_since_validation() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("source.mp4");
+        let destination = folder.path().join("loop.mp4");
+        fs::write(&path, b"original")?;
+        let clip = Clip {
+            sha256: image::sha256(&File::open(&path)?)?,
+            path,
+            fps: 30,
+            frames: 90,
+            width: 1280,
+            height: 720,
+        };
+        clip.copy_to(&destination)?;
+        assert_eq!(fs::read(&destination)?, b"original");
+
+        fs::write(&clip.path, b"modified")?;
+        let error = clip
+            .copy_to(&destination)
+            .expect_err("changed video must be selected again");
+        assert!(
+            error.to_string().contains("changed since validation"),
+            "{error:#}"
+        );
+        Ok(())
+    }
+
     // Uses the repository's generated media fixtures and a real Buildroot base.
     #[test]
     #[ignore = "requires generated media, an installer base, ffprobe, and e2fsprogs"]
@@ -403,12 +448,27 @@ mod tests {
         let players = ["a", "b"]
             .into_iter()
             .zip(boards.iter().copied())
-            .map(|(id, board)| Player {
-                name: format!("video-{id}"),
-                board,
-                video: media.join(format!("player-{id}.mp4")),
+            .map(|(id, board)| {
+                let (report, progress) = std::sync::mpsc::channel();
+                let video = inspect_clip(&media.join(format!("player-{id}.mp4")), move |scan| {
+                    report.send(scan).expect("receive scan progress");
+                })?;
+                let updates: Vec<_> = progress.into_iter().collect();
+                assert_eq!(updates.first().unwrap().frames_scanned, 0);
+                assert_eq!(updates.last().unwrap().frames_scanned, 90);
+                assert!(updates.iter().all(|scan| scan.indexed_frames == Some(90)));
+                assert!(
+                    updates
+                        .windows(2)
+                        .all(|pair| pair[0].frames_scanned < pair[1].frames_scanned)
+                );
+                Ok(Player {
+                    name: format!("video-{id}"),
+                    board,
+                    video,
+                })
             })
-            .collect();
+            .collect::<Result<_>>()?;
         let wifi = matches!(network, Network::Wifi(_));
         let ethernet = matches!(network, Network::Ethernet);
         let result = export(

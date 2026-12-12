@@ -4,6 +4,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     input::{Input, InputState},
+    progress::Progress,
 };
 
 use super::*;
@@ -213,7 +214,7 @@ impl Wizard {
         let (video, details) = match &player.video {
             Some(Video { path, check }) => {
                 let details = match check {
-                    ClipCheck::Checking => muted(cx).child("Checking every frame…"),
+                    ClipCheck::Checking(progress) => video_progress(*progress, cx),
                     ClipCheck::Ready(clip) => muted(cx).child(clip_details(clip)),
                     ClipCheck::Failed(error) => {
                         muted(cx).text_color(error_color(cx)).child(error.clone())
@@ -263,7 +264,7 @@ impl Wizard {
                                 .disabled(
                                     self.busy()
                                         || player.video.as_ref().is_some_and(|video| {
-                                            matches!(video.check, ClipCheck::Checking)
+                                            matches!(video.check, ClipCheck::Checking(_))
                                         }),
                                 )
                                 .on_click(cx.listener(move |wizard, _, window, cx| {
@@ -276,6 +277,14 @@ impl Wizard {
     }
 
     fn network_view(&self, cx: &Context<Self>) -> Div {
+        if self.progress.is_some() {
+            return card(cx)
+                .child(label(format!(
+                    "Trying to join “{}”…",
+                    self.ssid.read(cx).value()
+                )))
+                .child(muted(cx).child("Your Mac may briefly lose its Wi-Fi connection."));
+        }
         card(cx)
             .child(label("Connection type"))
             .child(row().children([
@@ -286,6 +295,7 @@ impl Wizard {
                     .map(|button| if self.connection == connection { button.primary() } else { button.outline() })
                     .on_click(cx.listener(move |wizard, _, _, cx| {
                         wizard.connection = connection;
+                        wizard.error = None;
                         cx.notify();
                     }))
             })))
@@ -299,6 +309,7 @@ impl Wizard {
                     .child(Checkbox::new("hidden-network").label("Hidden network").checked(self.hidden)
                         .on_click(cx.listener(|wizard, hidden, _, cx| {
                             wizard.hidden = *hidden;
+                            wizard.error = None;
                             cx.notify();
                         }))),
                 Connection::Ethernet => view.child(muted(cx).child(
@@ -370,15 +381,39 @@ impl Wizard {
                 .child(label("Exported images"))
                 .child(muted(cx).child(result.directory.display().to_string()))
                 .child(muted(cx).child(format!("{} frames at {} fps", result.frames, result.fps)))
-                .children(result.images.iter().map(|image| {
+                .children(result.images.iter().enumerate().map(|(index,image)| {
                     let mut details = image.board.label().to_string();
                     if let Some(hostname) = &image.hostname {
                         details.push_str(&format!(" · {hostname}"));
                     }
                     details.push_str(&format!(" · {:.1} MiB", image.bytes as f64 / 1024_f64.powi(2)));
-                    column()
-                        .child(label(format!("{} · {}", image.name, image.filename)))
-                        .child(muted(cx).child(details))
+                    let targets = self.targets.as_ref().filter(|(player,_)| *player == index);
+                    let written = self.confirmed_writes.contains(&index);
+                    column().gap_2()
+                        .child(row()
+                            .child(column().flex_1().min_w_0()
+                                .child(label(format!("{} · {}", image.name, image.filename)))
+                                .child(muted(cx).child(details))
+                                .when(written, |view| view.child(label("Card verified and ejected"))))
+                            .child(Button::new(("scan",index)).outline()
+                                .label(if targets.is_some() {"Refresh"} else if written {"Write another card"} else {"Choose SD card"})
+                                .disabled(self.busy())
+                                .on_click(cx.listener(move |wizard,_,_,cx| wizard.scan_cards(index,cx)))))
+                        .when_some(targets, |view,(_,cards)| {
+                            view.child(muted(cx).child(if cards.is_empty() {
+                                "No writable removable cards found. Insert a card and refresh."
+                            } else {
+                                "USB drives may also appear. Check the disk and capacity carefully."
+                            })).children(cards.iter().enumerate().map(|(n,card)| {
+                                let small = card.bytes < image.bytes;
+                                let card = card.clone();
+                                row().child(label(card.label()).flex_1())
+                                    .child(Button::new(("target",n)).danger()
+                                        .label(if small {"Too small"} else {"Erase and write…"})
+                                        .disabled(self.busy() || small)
+                                        .on_click(cx.listener(move |wizard,_,window,cx| wizard.confirm_card(index,card.clone(),window,cx))))
+                            }))
+                        })
                 }))
                 .child(muted(cx).child(if self.players.len() > 1 && self.connection == Connection::Wifi {
                     "Flash each image to a separate card. The exported images contain the Wi-Fi access key."
@@ -520,6 +555,25 @@ impl Wizard {
                         )
                     }),
             )
+    }
+}
+
+fn video_progress(progress: Option<FrameScanProgress>, cx: &App) -> Div {
+    match progress {
+        Some(FrameScanProgress {
+            frames_scanned,
+            indexed_frames: Some(total),
+        }) if frames_scanned <= total => column()
+            .gap_1()
+            .child(muted(cx).child(format!(
+                "Checking video… {frames_scanned} of {total} frames"
+            )))
+            .child(Progress::new().value(100. * frames_scanned as f32 / total as f32)),
+        Some(progress) if progress.frames_scanned != 0 => muted(cx).child(format!(
+            "Checking video… {} frames scanned",
+            progress.frames_scanned
+        )),
+        _ => muted(cx).child("Checking video…"),
     }
 }
 

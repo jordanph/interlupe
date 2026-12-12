@@ -1,4 +1,5 @@
 mod view;
+mod wifi_test;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -7,8 +8,10 @@ use std::{
 
 use gpui::{App, AppContext, Context, Entity, ScrollHandle, Window, point, px};
 use gpui_component::input::{InputEvent, InputState};
+use video_sync::media::FrameScanProgress;
 
 use crate::{
+    flash::{self, Card},
     image::Board,
     provision::{self, Clip, ExportRequest, ExportResult, Network, Player, Wifi},
 };
@@ -36,7 +39,7 @@ struct Video {
 }
 
 enum ClipCheck {
-    Checking,
+    Checking(Option<FrameScanProgress>),
     Ready(Clip),
     Failed(String),
 }
@@ -72,6 +75,8 @@ pub struct Wizard {
     progress: Option<String>,
     error: Option<String>,
     result: Option<ExportResult>,
+    targets: Option<(usize, Vec<Card>)>,
+    confirmed_writes: BTreeSet<usize>,
 }
 
 impl Wizard {
@@ -98,6 +103,8 @@ impl Wizard {
             progress: None,
             error: None,
             result: None,
+            targets: None,
+            confirmed_writes: BTreeSet::new(),
         };
         wizard.add_player(window, cx);
         wizard.add_player(window, cx);
@@ -111,7 +118,12 @@ impl Wizard {
     ) -> Entity<InputState> {
         let input = cx.new(|cx| configure(InputState::new(window, cx)));
         cx.subscribe_in(&input, window, |wizard, _, event, window, cx| match event {
-            InputEvent::Change => cx.notify(),
+            InputEvent::Change => {
+                if wizard.step == Step::Network {
+                    wizard.error = None;
+                }
+                cx.notify();
+            }
             InputEvent::PressEnter { secondary: false } => wizard.submit(window, cx),
             _ => {}
         })
@@ -181,7 +193,7 @@ impl Wizard {
             player
                 .video
                 .as_ref()
-                .is_some_and(|video| matches!(video.check, ClipCheck::Checking))
+                .is_some_and(|video| matches!(video.check, ClipCheck::Checking(_)))
         })
     }
 
@@ -241,11 +253,26 @@ impl Wizard {
         if self.busy() || self.step == step {
             return;
         }
+        if self.step == Step::Network && step > self.step && self.connection == Connection::Wifi {
+            if self.validation(Step::Network, cx).is_some() {
+                self.show_validation = true;
+                cx.notify();
+            } else {
+                self.offer_wifi_test(step, window, cx);
+            }
+            return;
+        }
+        self.enter_step(step, window, cx);
+    }
+
+    fn enter_step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.step = step;
         self.furthest = self.furthest.max(step);
         self.error = None;
         self.show_validation = false;
         self.result = None;
+        self.targets = None;
+        self.confirmed_writes.clear();
         self.scroll.set_offset(point(px(0.), px(0.)));
         window.blur();
         cx.notify();
@@ -305,25 +332,130 @@ impl Wizard {
         };
         player.video = Some(Video {
             path: path.clone(),
-            check: ClipCheck::Checking,
+            check: ClipCheck::Checking(None),
         });
-        let check = cx.background_spawn(async move { provision::inspect_clip(&path) });
+        let (send, receive) = async_channel::bounded(1);
+        let check = cx.background_spawn(async move {
+            provision::inspect_clip(&path, move |progress| {
+                let _ = send.try_send(progress);
+            })
+        });
         cx.spawn(async move |wizard, cx| {
+            while let Ok(progress) = receive.recv().await {
+                let _ = wizard.update(cx, |wizard, cx| {
+                    if let Some(video) = wizard.player_video_mut(id) {
+                        video.check = ClipCheck::Checking(Some(progress));
+                        cx.notify();
+                    }
+                });
+            }
             let check = match check.await {
                 Ok(clip) => ClipCheck::Ready(clip),
                 Err(error) => ClipCheck::Failed(format!("{error:#}")),
             };
             let _ = wizard.update(cx, |wizard, cx| {
                 // A player removed during inspection never shares its ID with a new row.
-                if let Some(video) = wizard
-                    .players
-                    .iter_mut()
-                    .find(|player| player.id == id)
-                    .and_then(|player| player.video.as_mut())
-                {
+                if let Some(video) = wizard.player_video_mut(id) {
                     video.check = check;
                     cx.notify();
                 }
+            });
+        })
+        .detach();
+    }
+
+    fn player_video_mut(&mut self, id: usize) -> Option<&mut Video> {
+        self.players
+            .iter_mut()
+            .find(|player| player.id == id)?
+            .video
+            .as_mut()
+    }
+
+    fn scan_cards(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        self.targets = None;
+        self.error = None;
+        self.progress = Some("Looking for removable cards…".into());
+        cx.notify();
+        let scan = cx.background_spawn(async { flash::cards() });
+        cx.spawn(async move |wizard, cx| {
+            let result = scan.await;
+            let _ = wizard.update(cx, |wizard, cx| {
+                wizard.progress = None;
+                match result {
+                    Ok(cards) => wizard.targets = Some((index, cards)),
+                    Err(error) => wizard.error = Some(format!("{error:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn confirm_card(
+        &mut self,
+        index: usize,
+        card: Card,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy() {
+            return;
+        }
+        let Some(result) = &self.result else { return };
+        let image = result.images[index].clone();
+        let path = result.directory.join(&image.filename);
+        let dialog = rfd::AsyncMessageDialog::new().set_parent(window)
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title("Erase this entire disk?")
+            .set_description(format!("All partitions and data on {} will be lost.\n\nWrite {} for {} ({})? Check the disk identifier and capacity before continuing.",
+                card.label(),image.filename,image.name,image.board.label()))
+            .set_buttons(rfd::MessageButtons::OkCancelCustom("Cancel".into(),"Erase and write".into()));
+        self.dialog_open = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn(async move |wizard, cx| {
+            let approved =
+                dialog.show().await == rfd::MessageDialogResult::Custom("Erase and write".into());
+            if wizard
+                .update(cx, |wizard, cx| {
+                    wizard.dialog_open = false;
+                    if approved {
+                        wizard.targets = None;
+                        wizard.progress = Some("Preparing card…".into());
+                    }
+                    cx.notify();
+                })
+                .is_err()
+                || !approved
+            {
+                return;
+            }
+            let (send, receive) = async_channel::unbounded();
+            let job = cx.background_spawn(async move {
+                flash::write_card(&path, &image, &card, move |message| {
+                    let _ = send.try_send(message);
+                })
+            });
+            while let Ok(message) = receive.recv().await {
+                let _ = wizard.update(cx, |wizard, cx| {
+                    wizard.progress = Some(message);
+                    cx.notify();
+                });
+            }
+            let result = job.await;
+            let _ = wizard.update(cx, |wizard, cx| {
+                wizard.progress = None;
+                match result {
+                    Ok(()) => {
+                        wizard.confirmed_writes.insert(index);
+                    }
+                    Err(error) => wizard.error = Some(format!("{error:#}")),
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -359,15 +491,19 @@ impl Wizard {
             players: self
                 .players
                 .iter()
-                .map(|draft| Player {
-                    name: draft.name.read(cx).value().to_string(),
-                    board: draft.board,
-                    video: draft
-                        .video
-                        .as_ref()
-                        .expect("validated player video")
-                        .path
-                        .clone(),
+                .map(|draft| {
+                    let Some(Video {
+                        check: ClipCheck::Ready(clip),
+                        ..
+                    }) = &draft.video
+                    else {
+                        unreachable!("validated player video");
+                    };
+                    Player {
+                        name: draft.name.read(cx).value().to_string(),
+                        board: draft.board,
+                        video: clip.clone(),
+                    }
                 })
                 .collect(),
             network: if self.players.len() == 1 {
@@ -384,7 +520,7 @@ impl Wizard {
         cx.notify();
         let (send, receive) = async_channel::unbounded();
         let export = cx.background_spawn(async move {
-            provision::export(request, |message| {
+            provision::export(request, move |message| {
                 let _ = send.try_send(message);
             })
         });
