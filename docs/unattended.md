@@ -50,10 +50,11 @@ limiting. There is no continuous per-frame SD logging in service mode.
 
 ## Build, deploy and stage services
 
-These examples use the current `pi` account, its existing video/render
-group access and `/home/pi/video-sync` deployment. Change `--user` and
-`--root` for another account. No application runs as root. The installer requires
-Pi OS systemd with journal namespace support (verified version: 257).
+These examples assume a `pi` account with video and render group access.
+The service user defaults to the username in `HOST=user@hostname`, or `pi`
+when omitted. The deployment directory defaults to `/home/<user>/video-sync`.
+Use `--user` or `--root` to override these defaults. No application runs as root.
+The installer requires Pi OS systemd with journal namespace support (verified version: 257).
 
 Build and deploy both architectures through the existing checksum release flow:
 

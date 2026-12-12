@@ -1,5 +1,8 @@
-.git
-artifacts
-media
-**/__pycache__
-target
+# Only send inputs used by the development and cross-build Dockerfiles.
+**
+!Cargo.toml
+!Cargo.lock
+!src/**/*.rs
+!tests/**/*.rs
+!tools/*.py
+!dev/netem.sh

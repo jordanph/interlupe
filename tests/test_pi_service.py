@@ -1,7 +1,10 @@
 import argparse
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
-from tools.pi_service import render
+from tools.pi_service import main, render
 
 
 class ServiceTests(unittest.TestCase):
@@ -30,6 +33,20 @@ class ServiceTests(unittest.TestCase):
                       "--decoder v4l2slh265dec --fps 30 --frames 90", install)
         self.assertLess(install.index("validate-media"), install.index("install -m"))
         self.assertNotIn("validate-media", player)
+
+    def test_service_account_and_deployment_defaults(self):
+        for options, user, root in (
+            ([], "pi", "/home/pi/video-sync"),
+            (["--host", "alice@video-a.local"], "alice", "/home/alice/video-sync"),
+            (["--host", "alice@video-a.local", "--user", "player"], "player", "/home/player/video-sync"),
+            (["--root", "/srv/video"], "pi", "/srv/video"),
+        ):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as out:
+                with patch("sys.argv", ["pi_service.py", "render", "--output", out, *options]):
+                    main()
+                unit = (Path(out) / "video-sync-player.service").read_text()
+                self.assertIn(f"User={user}\n", unit)
+                self.assertIn(f"WorkingDirectory={root}\n", unit)
 
     def test_render_rejects_unit_argument_and_specifier_injection(self):
         for key, value in (("root", "/home/%u"), ("node", "a\\nExecStart=bad"),

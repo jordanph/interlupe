@@ -1,20 +1,54 @@
-__pycache__/
-*.py[cod]
-.DS_Store
-artifacts/*
-!artifacts/.gitkeep
-media/*.mp4
+# Local builds and development tools
 /target/
-
-# Installer build outputs and old local web builds
 /installer/target/
 /installer/node_modules/
 /installer/dist/
 /installer/src-tauri/target/
 /installer/src-tauri/gen/
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+.idea/
+.vscode/
+
+# Media, hardware reports and runtime state
+/artifacts/*
+!/artifacts/.gitkeep
+/media/*
+!/media/.gitkeep
+*.mp4
+/logs/
+/state/
+*.log
+*.jsonl
+*.vote
+*.vote.*
+cluster.json
+
+# Local credentials, signing keys and provisioning data
+.env
+.env.*
+!.env.example
+.aws/
+.ssh/
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+ssh_host_*_key*
+authorized_keys
+wpa_supplicant*.conf
+/data/
 
 # SD images and installer exports, including interrupted exports
+/base/
+/candidate/
 *.img
-*.img.provisioning.sha256
+*.img.*
+*.ext4
+*.vfat
 video-sync-????????????/
 .video-sync-*/

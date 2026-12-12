@@ -65,7 +65,7 @@ On the Mac, with Docker Desktop running, generate **separate** HEVC fixtures
 (the existing H.264 assets are preserved), build, deploy and test:
 
 ```sh
-cd ~/repos/video-sync
+cd /path/to/video-sync
 export PI5_HOST=youruser@video-b.local
 LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) \
   docker compose --profile tools run --build --rm fixtures \

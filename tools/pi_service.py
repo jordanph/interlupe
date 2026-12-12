@@ -83,8 +83,8 @@ def main():
     parser.add_argument("action", choices=("render", "stage", "install", "status", "stop"))
     parser.add_argument("--host")
     parser.add_argument("--role", choices=("player", "coordinator", "both"), default="player")
-    parser.add_argument("--user", default="pi")
-    parser.add_argument("--root", default="/home/pi/video-sync")
+    parser.add_argument("--user", help="service account (defaults to SSH username or pi)")
+    parser.add_argument("--root", help="deployment directory (default: /home/<user>/video-sync)")
     parser.add_argument("--node", default="player-a")
     parser.add_argument("--nodes", default="player-a,player-b")
     parser.add_argument("--coordinator", default="video-a.local:9400")
@@ -108,6 +108,10 @@ def main():
         verb = "disable --now" if args.action == "stop" else "status --no-pager"
         ssh(f"sudo -n systemctl {verb} " + " ".join(units))
         return
+    if args.user is None:
+        args.user = (args.host or "").rpartition("@")[0] or "pi"
+    if args.root is None:
+        args.root = f"/home/{args.user}/video-sync"
     files = render(args)
     args.output.mkdir(parents=True, exist_ok=True)
     for name, content in files.items():
