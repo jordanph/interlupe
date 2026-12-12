@@ -99,12 +99,16 @@ impl GstDecode {
         bail!("EOS or decoder timeout while waiting for frame")
     }
 
-    fn validate_pts(&self, sample: &gst::Sample, index: i64) -> Result<()> {
-        let pts = sample
+    fn sample_pts(sample: &gst::Sample) -> Result<gst::ClockTime> {
+        sample
             .buffer()
             .context("sample has no buffer")?
             .pts()
-            .context("decoded frame has no PTS")?;
+            .context("decoded frame has no PTS")
+    }
+
+    fn validate_pts(&self, sample: &gst::Sample, index: i64) -> Result<()> {
+        let pts = Self::sample_pts(sample)?;
         let expected = index as f64 / f64::from(self.fps);
         ensure!(
             (pts.nseconds() as f64 / 1e9 - expected).abs() <= 0.001,
@@ -123,17 +127,26 @@ impl GstDecode {
         Ok(sample)
     }
 
-    fn seek_loop(&mut self, loop_number: i64) -> Result<()> {
+    fn seek_to(&mut self, loop_number: i64, target: i64) -> Result<()> {
+        let position = (target as u64 * 1_000_000_000).div_ceil(u64::from(self.fps));
+        self.first = None;
         self.pipeline
             .seek_simple(
-                gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
-                gst::ClockTime::ZERO,
+                gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT | gst::SeekFlags::SNAP_BEFORE,
+                gst::ClockTime::from_nseconds(position),
             )
-            .context("loop seek failed")?;
+            .with_context(|| format!("seek to loop {loop_number} frame {target}"))?;
+        let first = self.pull(2.0)?;
+        // A key-unit seek may land before the target. Use the sample's media
+        // timestamp so the remaining frames are counted from that keyframe.
+        let pts = Self::sample_pts(&first)?;
+        let index = (pts.nseconds() as f64 * f64::from(self.fps) / 1e9).round() as i64;
+        self.validate_pts(&first, index)?;
+        ensure!(index <= target, "seek landed after target frame {target}");
         self.loop_number = loop_number;
-        self.next_index = 0;
-        self.first = Some(self.pull(2.0)?);
-        self.validate_pts(self.first.as_ref().unwrap(), 0)
+        self.next_index = index;
+        self.first = Some(first);
+        Ok(())
     }
 
     pub(super) fn set_output_caps(&mut self, caps: &gst::Caps, downstream: gst::Pad) -> Result<()> {
@@ -178,8 +191,15 @@ impl GstDecode {
             return Ok(sample);
         }
         let (loop_number, index) = (absolute / self.frame_count, absolute % self.frame_count);
-        if loop_number != self.loop_number {
-            self.seek_loop(loop_number)?;
+        // Keep small skips and normal playback sequential. On a late join,
+        // jump near the requested position before consuming the first frame.
+        let seek_target = if index >= i64::from(self.fps) {
+            index
+        } else {
+            0
+        };
+        if loop_number != self.loop_number || (self.next_index == 0 && seek_target > 0) {
+            self.seek_to(loop_number, seek_target)?;
         }
         while self.next_index < index {
             self.take_next()?;
@@ -234,7 +254,7 @@ impl PlaybackBackend for GstDecode {
                 let sample = self.take_next()?;
                 self.tail.insert(key, sample);
             }
-            self.seek_loop(loop_number + 1)?;
+            self.seek_to(loop_number + 1, 0)?;
         }
         Ok(())
     }
@@ -245,5 +265,41 @@ impl Drop for GstDecode {
         let _ = self.pipeline.set_state(gst::State::Null);
         self.first = None;
         self.tail.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires generated media, ffprobe and native GStreamer decoder plugins"]
+    fn late_join_seeks_to_preceding_keyframe() {
+        let session = Session {
+            session_id: "late-join-decode".into(),
+            sequence: 1,
+            fps: 30,
+            frames: 90,
+            duration: 0.0,
+            start: None,
+        };
+        for (path, decoder) in [
+            ("media/player-a.mp4", Decoder::Software),
+            ("media/player-a-hevc.mp4", Decoder::SoftwareHevc),
+        ] {
+            let mut decode = GstDecode::new(Path::new(path), decoder).unwrap();
+            decode.prepare(&session, monotonic() + 30.0).unwrap();
+            let sample = decode.sample(75).unwrap();
+            let segment = sample
+                .segment()
+                .unwrap()
+                .downcast_ref::<gst::ClockTime>()
+                .unwrap();
+            assert_eq!(segment.start(), Some(gst::ClockTime::from_seconds(2)));
+            assert_eq!(
+                GstDecode::sample_pts(&sample).unwrap(),
+                gst::ClockTime::from_mseconds(2500)
+            );
+        }
     }
 }

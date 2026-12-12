@@ -355,8 +355,8 @@ mod tests {
             observed.lock().unwrap().is_empty(),
             "output before delivery"
         );
-        // Exercise retained tail frames, prefetched frame zero, and skipped loops.
-        for absolute in [0, 87, 88, 89, 90, 91, 177, 181, 360] {
+        // Exercise a late join, retained tail frames, prefetched frame zero, and skipped loops.
+        for absolute in [75, 87, 88, 89, 90, 91, 177, 181, 360] {
             display.deliver(absolute).unwrap();
             display.prepare_ahead(absolute).unwrap();
             let expected = (
