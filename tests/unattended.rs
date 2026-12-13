@@ -116,6 +116,59 @@ fn probe(address: SocketAddr) -> Option<Value> {
 }
 
 #[test]
+fn invalid_clock_poll_keeps_playing_until_a_valid_update() {
+    let mut lab = Lab::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    lab.spawn(&[
+        "player",
+        "--node",
+        "a",
+        "--coordinator",
+        &listener.local_addr().unwrap().to_string(),
+        "--output",
+        lab.dir.join("a.jsonl").to_str().unwrap(),
+    ]);
+    let start = video_sync::clock::monotonic();
+    for (action, bad) in [
+        ("prepare", false),
+        ("ready", false),
+        ("poll", true),
+        ("poll", false),
+    ] {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline);
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let query: Value = read_message(BufReader::new(&stream)).unwrap();
+        assert_eq!(query["action"], action);
+        let now = video_sync::clock::monotonic();
+        // Report impossible processing time on the first poll (negative RTT).
+        write_message(&mut stream, &json!({
+            "config": {"session_id":"test","sequence":1,"fps":30,"frames":90,"duration":0.0,"start":start},
+            "ready":["a"],"received":now,"sent": if bad {now + 5.0} else {now}
+        })).unwrap();
+    }
+    lab.wait(|| {
+        let records = lab.records("a");
+        let mut ages = records.iter().filter_map(|r| r["sync_age_s"].as_f64());
+        ages.any(|age| age > 0.3) && ages.any(|age| age < 0.15)
+    });
+    assert!(!lab.records("a").iter().any(|r| r["event"] == "error"));
+}
+
+#[test]
 fn second_player_joins_the_first_players_running_loop() {
     let mut lab = Lab::new();
     let sockets = ["a", "b"].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());

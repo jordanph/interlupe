@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 use clap::Args;
 use serde_json::json;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::BufReader,
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex},
@@ -33,9 +33,12 @@ pub struct CoordinatorArgs {
     pub lead: f64,
 }
 
+// Waiting players refresh READY every 100 ms.
+const READY_TIMEOUT: f64 = 1.0;
+
 pub struct State {
     nodes: BTreeSet<String>,
-    ready: BTreeSet<String>,
+    ready: BTreeMap<String, f64>,
     ready_required: usize,
     config: Session,
     lead: f64,
@@ -65,7 +68,7 @@ impl State {
         Ok(Self {
             ready_required: nodes.len(),
             nodes,
-            ready: BTreeSet::new(),
+            ready: BTreeMap::new(),
             lead: args.lead,
             renew: args.renew,
             config: Session {
@@ -86,7 +89,7 @@ impl State {
 
     pub(crate) fn resume_local_playback(&mut self, node: &str, session: &Session) {
         self.config = session.clone();
-        self.ready.insert(node.into());
+        self.ready.insert(node.into(), monotonic());
     }
 
     pub fn reply(&mut self, request: Request, received: f64) -> Result<Reply> {
@@ -103,6 +106,10 @@ impl State {
             self.config.start = None;
             self.ready.clear();
         }
+        if self.config.start.is_none() {
+            self.ready
+                .retain(|_, last| received - *last < READY_TIMEOUT);
+        }
         if matches!(request.action, Action::Ready) {
             ensure!(
                 request.session_id.as_ref() == Some(&self.config.session_id),
@@ -116,7 +123,7 @@ impl State {
                 request.fps == Some(self.config.fps) && request.frames == Some(self.config.frames),
                 "media timeline mismatch"
             );
-            self.ready.insert(request.node);
+            self.ready.insert(request.node, received);
             if self.ready.len() >= self.ready_required && self.config.start.is_none() {
                 self.config.start = Some(monotonic() + self.lead);
                 println!(
@@ -127,7 +134,7 @@ impl State {
         }
         Ok(Reply {
             config: self.config.clone(),
-            ready: self.ready.iter().cloned().collect(),
+            ready: self.ready.keys().cloned().collect(),
             received,
             sent: monotonic(),
         })
@@ -196,6 +203,19 @@ mod tests {
         let a = Request::new("a", Action::Ready, Some(&s.config));
         assert_eq!(s.reply(a, 0.0).unwrap().config.start, Some(start));
     }
+    #[test]
+    fn expired_ready_cannot_release_the_barrier() {
+        let mut s = state();
+        let a = Request::new("a", Action::Ready, Some(&s.config));
+        let b = Request::new("b", Action::Ready, Some(&s.config));
+        s.reply(a, 0.0).unwrap();
+        let waiting = s.reply(b, 2.0).unwrap();
+        assert_eq!(waiting.ready, ["b"]);
+        assert!(waiting.config.start.is_none());
+        let a = Request::new("a", Action::Ready, Some(&s.config));
+        assert!(s.reply(a, 2.1).unwrap().config.start.is_some());
+    }
+
     #[test]
     fn renewal_rejects_old_ready_and_requires_a_new_barrier() {
         let mut s = state();

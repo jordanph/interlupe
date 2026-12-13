@@ -191,15 +191,15 @@ impl GstDecode {
             return Ok(sample);
         }
         let (loop_number, index) = (absolute / self.frame_count, absolute % self.frame_count);
-        // Keep small skips and normal playback sequential. On a late join,
-        // jump near the requested position before consuming the first frame.
-        let seek_target = if index >= i64::from(self.fps) {
-            index
-        } else {
-            0
-        };
-        if loop_number != self.loop_number || (self.next_index == 0 && seek_target > 0) {
-            self.seek_to(loop_number, seek_target)?;
+        // Seek on late joins and after stalls. During playback, skip at least
+        // a full keyframe interval before flushing to avoid seeking backwards.
+        let fps = i64::from(self.fps);
+        if loop_number != self.loop_number {
+            self.seek_to(loop_number, if index >= fps { index } else { 0 })?;
+        } else if (self.next_index == 0 && index >= fps)
+            || index - self.next_index >= i64::from(media::MAX_KEYFRAME_INTERVAL)
+        {
+            self.seek_to(loop_number, index)?;
         }
         while self.next_index < index {
             self.take_next()?;
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires generated media, ffprobe and native GStreamer decoder plugins"]
-    fn late_join_seeks_to_preceding_keyframe() {
+    fn late_join_and_mid_loop_stall_seek_to_preceding_keyframe() {
         let session = Session {
             session_id: "late-join-decode".into(),
             sequence: 1,
@@ -289,17 +289,23 @@ mod tests {
         ] {
             let mut decode = GstDecode::new(Path::new(path), decoder).unwrap();
             decode.prepare(&session, monotonic() + 30.0).unwrap();
-            let sample = decode.sample(75).unwrap();
-            let segment = sample
-                .segment()
-                .unwrap()
-                .downcast_ref::<gst::ClockTime>()
-                .unwrap();
-            assert_eq!(segment.start(), Some(gst::ClockTime::from_seconds(2)));
-            assert_eq!(
-                GstDecode::sample_pts(&sample).unwrap(),
-                gst::ClockTime::from_mseconds(2500)
-            );
+            // First join mid-loop, then stall after starting the following loop.
+            for loop_start in [0, 90] {
+                if loop_start > 0 {
+                    decode.sample(loop_start + 4).unwrap();
+                }
+                let sample = decode.sample(loop_start + 75).unwrap();
+                let segment = sample
+                    .segment()
+                    .unwrap()
+                    .downcast_ref::<gst::ClockTime>()
+                    .unwrap();
+                assert_eq!(segment.start(), Some(gst::ClockTime::from_seconds(2)));
+                assert_eq!(
+                    GstDecode::sample_pts(&sample).unwrap(),
+                    gst::ClockTime::from_mseconds(2500)
+                );
+            }
         }
     }
 }

@@ -78,7 +78,7 @@ python3 dev/media.py validate media/player-a.mp4 media/player-b.mp4
 ```
 
 The fixture validator in `dev/media_validation.py` checks H.264, constant 30 fps
-from frame zero, no B frames, first keyframe, and matching frame counts,
+from frame zero, no B frames, a keyframe at zero and at least every 60 frames, and matching frame counts,
 dimensions, and keyframe positions across files. The installer scans frames during installation. The player checks
 stream metadata at startup and prerolls before READY. This is intentionally strict
 initial media tooling, not a general transcoder.

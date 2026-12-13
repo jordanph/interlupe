@@ -15,7 +15,8 @@ The macOS installer prepares microSD cards for **Raspberry Pi Zero 2 W** and
    A Zero 2 W needs a supported USB adapter for Ethernet.
 2. Export one H.264 MP4 per display at constant 30 fps, up to 1920 × 1080,
    with 8-bit 4:2:0 video and no B-frames. Start on a keyframe at timestamp
-   zero. Give every video the same frame count.
+   zero and include a keyframe at least every 60 frames (2 seconds).
+   Give every video the same frame count.
 3. In Video Sync Installer, assign each player a model, name and video.
    Configure the network, then choose direct card writing or image export.
    A download-enabled build fetches and verifies the software for each model

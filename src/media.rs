@@ -12,6 +12,9 @@ use serde::Deserialize;
 
 use crate::{backend::Decoder, clock::monotonic, protocol::Session};
 
+/// Bound the amount of sequential decoding after a key-unit seek at 30 fps.
+pub(crate) const MAX_KEYFRAME_INTERVAL: u32 = 60;
+
 #[derive(Debug, PartialEq)]
 pub struct Media {
     pub codec: String,
@@ -128,7 +131,19 @@ fn validate_frames(probe: &Probe) -> Result<Media> {
             keyframes.push(u32::try_from(index)?);
         }
     }
-    Ok(stream.media(u32::try_from(probe.frames.len())?, keyframes))
+    let frames = u32::try_from(probe.frames.len())?;
+    // Include the final group even when there is only one keyframe.
+    for (&start, end) in keyframes
+        .iter()
+        .zip(keyframes.iter().copied().skip(1).chain([frames]))
+    {
+        ensure!(
+            end - start <= MAX_KEYFRAME_INTERVAL,
+            "keyframe at frame {start} covers {} frames. Export with a keyframe every {MAX_KEYFRAME_INTERVAL} frames (2 seconds) or less for fast synchronization.",
+            end - start
+        );
+    }
+    Ok(stream.media(frames, keyframes))
 }
 
 fn parse_stream_probe(bytes: &[u8], session_frames: u32) -> Result<Media> {
@@ -396,7 +411,7 @@ mod tests {
     use serde_json::{Value, json};
     fn fixture() -> Value {
         json!({"streams": [{"codec_name": "h264", "width": 1280, "height": 720, "avg_frame_rate": "30/1", "r_frame_rate": "30/1"}],
-            "frames": (0..90).map(|i| json!({"best_effort_timestamp_time": format!("{:.6}", f64::from(i)/30.0), "key_frame": u8::from(i == 0), "pict_type": if i == 0 {"I"} else {"P"}})).collect::<Vec<_>>()})
+            "frames": (0..90).map(|i| json!({"best_effort_timestamp_time": format!("{:.6}", f64::from(i)/30.0), "key_frame": u8::from(i % 60 == 0), "pict_type": if i % 60 == 0 {"I"} else {"P"}})).collect::<Vec<_>>()})
     }
     fn parse(value: Value) -> Result<Media> {
         parse_probe(&serde_json::to_vec(&value)?)
@@ -405,7 +420,7 @@ mod tests {
     fn valid_media_and_session_mismatch() {
         let m = parse(fixture()).unwrap();
         assert_eq!(m.frames, 90);
-        assert_eq!(m.keyframes, vec![0]);
+        assert_eq!(m.keyframes, vec![0, 60]);
         let mut session = Session {
             session_id: "test".into(),
             sequence: 1,
@@ -418,6 +433,26 @@ mod tests {
         session.frames = 180;
         assert!(m.matches(&session).is_err());
     }
+    #[test]
+    fn keyframe_limit_includes_the_final_group() {
+        for second in [None, Some(29), Some(61)] {
+            let mut data = fixture();
+            data["frames"][60]["key_frame"] = json!(0);
+            if let Some(index) = second {
+                data["frames"][index]["key_frame"] = json!(1);
+            }
+            assert!(
+                parse(data)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("every 60 frames")
+            );
+        }
+        let mut data = fixture();
+        data["frames"].as_array_mut().unwrap().truncate(60);
+        assert!(parse(data).is_ok());
+    }
+
     #[test]
     fn startup_reads_stream_metadata_without_frame_entries() {
         let data = json!({"streams": [{"codec_name": "h264", "width": 1920, "height": 1080,

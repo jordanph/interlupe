@@ -30,7 +30,7 @@ loop seeking, or performance. These still require the actual Pi 5.
 The [Pi 5 test record](archive/hardware-results.md#pi-5-sand-metadata-fix--3-november-2026)
 covers physical 720p30 and 4K30 playback. Translating SAND metadata at the
 KMS boundary resolved the initial 4K30 failure with linear-NV12 conversion.
-The initial contract remains 30 fps, no B frames, a keyframe at frame zero, and
+The initial contract remains 30 fps, no B frames, a keyframe at zero and at least every 60 frames, and
 matching frame counts/loop durations across nodes. Different nodes may use
 different codecs; no protocol or coordinator change is needed.
 

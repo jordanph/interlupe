@@ -11,7 +11,7 @@ class MediaTests(unittest.TestCase):
         return dict(streams=[dict(codec_name="h264", width=1280, height=720,
             avg_frame_rate="30/1", r_frame_rate="30/1")],
             frames=[dict(best_effort_timestamp_time=f"{i / 30:.6f}",
-                key_frame=int(i == 0), pict_type="I" if i == 0 else "P") for i in range(90)])
+                key_frame=int(i % 60 == 0), pict_type="I" if i % 60 == 0 else "P") for i in range(90)])
 
     def inspect_fixture(self, data):
         with patch("dev.media_validation.subprocess.run", return_value=subprocess.CompletedProcess(
@@ -21,7 +21,13 @@ class MediaTests(unittest.TestCase):
     def test_valid_timestamp_rounding_and_frame_count(self):
         result = self.inspect_fixture(self.fixture())
         self.assertEqual(result["frames"], 90)
-        self.assertEqual(result["keyframes"], [0])
+        self.assertEqual(result["keyframes"], [0, 60])
+
+    def test_long_final_keyframe_interval_rejected(self):
+        data = self.fixture()
+        data["frames"][60]["key_frame"] = 0
+        with self.assertRaisesRegex(ValueError, "every 60 frames"):
+            self.inspect_fixture(data)
 
     def test_average_rate_does_not_hide_variable_frame_timestamps(self):
         data = self.fixture()

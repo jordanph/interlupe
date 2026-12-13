@@ -149,11 +149,14 @@ fn request(
         return Err(Reacquire("coordinator session changed; reacquire required".into()).into());
     }
     let mut sync = sync.lock().unwrap();
-    ensure!(
-        sync.estimate
-            .observe(before, reply.received, reply.sent, after),
-        "invalid clock sample"
-    );
+    if !sync
+        .estimate
+        .observe(before, reply.received, reply.sent, after)
+    {
+        // Treat a bad measurement like a missed poll. Neither holdover clock
+        // should advance until a valid observation arrives.
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid clock sample").into());
+    }
     sync.last_contact = election_time();
     Ok((reply.config, term))
 }

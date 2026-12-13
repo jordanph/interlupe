@@ -117,7 +117,9 @@ video-sync player --node player-a --cluster cluster.json \
   display pipeline. Each joining player validates and prerolls its media, sends
   READY, and then plays the current frame on the leader's timeline.
 - When the leader has no running local timeline to share, it schedules a start
-  once a majority has validated and prerolled its media.
+  once a majority has validated and prerolled its media. Before scheduling,
+  coordinators count only READY reports from the last second. Waiting players
+  refresh READY every 100 ms. Expiry cannot reset a scheduled start.
 - In a multi-player configuration, a player with no reachable coordinator
   loops its clip locally using the configured frame rate and frame count.
   Local playback has no shared clock or READY barrier. When a different player
@@ -128,7 +130,8 @@ video-sync player --node player-a --cluster cluster.json \
   already fallen back to local playback. Otherwise it creates a fresh session
   with a new READY barrier and start time. Players following the departed
   coordinator may see a playback gap. They fall back to local looping after at
-  most one second of shared clock holdover, plus backend preparation time. Use
+  most one second of shared clock holdover, plus backend preparation time.
+  Invalid clock samples leave the last good estimate and its expiry unchanged. Use
   `--continuous` for retries after backend failures or completed finite sessions.
 - The playback values in the example are defaults. A positive `duration` sets
   a finite session and `"renew": true` lets the leader schedule subsequent
@@ -218,10 +221,13 @@ video-sync validate-media --media media/player-a.mp4 --decoder v4l2h264dec --fra
 ```
 
 The install check uses ffprobe to validate the codec, frame count, first keyframe,
+a maximum of 60 frames per keyframe group (including the final group),
 absence of B-frames and every 30 fps timestamp. At startup the player probes just
 the stream metadata, checks compatibility with the decoder and session, and
 prerolls the first frame before sending READY. Each decoded sample is still
-checked against the expected frame index during playback.
+checked against the expected frame index during playback. If the decoder falls
+60 or more frames behind within a loop, it seeks to the preceding keyframe
+and decodes forward to the requested frame.
 
 The [appsink](https://gstreamer.freedesktop.org/documentation/app/appsink.html)
 queue holds at most four samples. Near each loop boundary, the backend retains

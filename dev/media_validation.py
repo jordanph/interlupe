@@ -24,5 +24,8 @@ def inspect(path):
             raise ValueError("non-constant timestamps or nonzero first timestamp")
     if not frames[0]["key_frame"]:
         raise ValueError("first frame must be a keyframe")
+    keyframes = [i for i, frame in enumerate(frames) if frame["key_frame"]]
+    if any(end - start > 60 for start, end in zip(keyframes, keyframes[1:] + [len(frames)])):
+        raise ValueError("fixtures require a keyframe every 60 frames or less")
     return dict(fps=int(fps), frames=len(frames), width=stream["width"],
-                height=stream["height"], keyframes=[i for i, f in enumerate(frames) if f["key_frame"]])
+                height=stream["height"], keyframes=keyframes)
