@@ -2,7 +2,7 @@ x-node: &node
   image: video-sync-rust
   build:
     context: .
-    dockerfile: dev/Dockerfile
+    dockerfile: dev/docker/Dockerfile
   user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
   volumes:
     - ./artifacts/docker:/artifacts
@@ -26,10 +26,10 @@ services:
   report:
     <<: *node
     profiles: [tools]
-    command: [python3, -m, tools.report, /artifacts/player-a.jsonl, /artifacts/player-b.jsonl, --output, /artifacts/report.json]
+    command: [python3, -m, dev.simulation.report, /artifacts/player-a.jsonl, /artifacts/player-b.jsonl, --output, /artifacts/report.json]
   fixtures:
     <<: *node
     profiles: [tools]
     volumes:
       - ./media:/media
-    command: [python3, tools/media.py, generate, /media]
+    command: [python3, dev/media.py, generate, /media]

@@ -9,11 +9,11 @@ boot-image-pi4:
 	sh tools/boot-image.sh pi4
 
 rust-decode-build:
-	docker build -f dev/Dockerfile -t video-sync-rust .
+	docker build -f dev/docker/Dockerfile -t video-sync-rust .
 
 rust-decode: rust-decode-build
 	mkdir -p artifacts/rust-decode
-	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/media:/app/media" video-sync-rust python3 tools/media.py generate media --codec hevc --skip-existing
+	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/media:/app/media" video-sync-rust python3 dev/media.py generate media --codec hevc --skip-existing
 	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/media:/app/media:ro" video-sync-rust /usr/local/libexec/video-sync-decode-tests --ignored
 	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/media:/app/media:ro" video-sync-rust /usr/local/libexec/video-sync-backend-tests --ignored
 	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/media:/app/media:ro" -v "$(CURDIR)/artifacts/rust-decode:/artifacts" video-sync-rust
@@ -23,8 +23,7 @@ rust-check:
 	cargo clippy --locked --all-targets -- -D warnings
 	cargo test --locked
 
-rust-lab:
-	python3 tools/run_lab.py --output artifacts/rust
+rust-lab: lab
 
 test: rust-check
 	python3 -m unittest discover -s tests -v
@@ -39,41 +38,53 @@ pi:
 	./test-sync.sh pi
 
 fixtures:
-	python3 tools/media.py generate media
+	python3 dev/media.py generate media
 
 hardware-build:
-	sh tools/pi-rust.sh build
+	sh dev/hardware/pi-rust.sh build
 
 hardware-deploy:
-	sh tools/pi-rust.sh deploy "$(HOST)"
+	sh dev/hardware/pi-rust.sh deploy "$(HOST)"
 
 hardware-test:
-	sh tools/pi-rust.sh smoke "$(HOST)"
+	sh dev/hardware/pi-rust.sh smoke "$(HOST)"
 
 hardware-display:
-	sh tools/pi-rust.sh display "$(HOST)"
+	sh dev/hardware/pi-rust.sh display "$(HOST)"
 
 # Two physical Pis; existing releases/media, hardware decode only.
 hardware-pair:
-	python3 tools/pi_pair.py --host-a "$(HOST_A)" --host-b "$(HOST_B)" --duration "$(or $(DURATION),300)"
+	python3 dev/hardware/pi_pair.py --host-a "$(HOST_A)" --host-b "$(HOST_B)" --duration "$(or $(DURATION),300)"
 
 # Render reviewable units, or install/enable them on an explicitly named Pi.
 SERVICE_ARGS ?=
 hardware-service-render:
-	python3 tools/pi_service.py render $(SERVICE_ARGS)
+	python3 dev/hardware/pi_service.py render $(SERVICE_ARGS)
 
 hardware-service-install:
-	python3 tools/pi_service.py install --host "$(HOST)" $(SERVICE_ARGS)
+	python3 dev/hardware/pi_service.py install --host "$(HOST)" $(SERVICE_ARGS)
 
 hardware-service-status:
-	python3 tools/pi_service.py status --host "$(HOST)" $(SERVICE_ARGS)
+	python3 dev/hardware/pi_service.py status --host "$(HOST)" $(SERVICE_ARGS)
 
 hardware-service-stop:
-	python3 tools/pi_service.py stop --host "$(HOST)" $(SERVICE_ARGS)
+	python3 dev/hardware/pi_service.py stop --host "$(HOST)" $(SERVICE_ARGS)
 
 hardware-service-stage:
-	python3 tools/pi_service.py stage --host "$(HOST)" $(SERVICE_ARGS)
+	python3 dev/hardware/pi_service.py stage --host "$(HOST)" $(SERVICE_ARGS)
 
 # Bounded hardware-decode restart/rejoin test; no sudo or display requirement.
 hardware-recovery:
-	python3 tools/pi_recovery.py --host-a "$(HOST_A)" --host-b "$(HOST_B)"
+	python3 dev/hardware/pi_recovery.py --host-a "$(HOST_A)" --host-b "$(HOST_B)"
+
+.PHONY: clean clean-dev clean-website clean-all
+clean:
+	python3 dev/clean.py builds
+
+clean-dev:
+	python3 dev/clean.py development
+
+clean-website:
+	python3 dev/clean.py website
+
+clean-all: clean clean-dev clean-website

@@ -1,10 +1,6 @@
 # Local builds and development tools
 /target/
 /installer/target/
-/installer/node_modules/
-/installer/dist/
-/installer/src-tauri/target/
-/installer/src-tauri/gen/
 __pycache__/
 *.py[cod]
 .venv/

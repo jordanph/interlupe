@@ -1,16 +1,18 @@
+> Historical design notes. See the [current image inventory](../boot-image-manifest.md) for the shipping profiles.
+
 # Minimum OS for the video-sync player
 
 Status: design requirements, based on the current Rust player and physical
 `video-a` checks. Updated **3 November 2026**. This document does not change the
 Pi, build a new image, or claim that a minimal image has been validated.
 
-See the [boot image manifest](boot-image-manifest.md) for the proposed
+See the [boot image manifest](../boot-image-manifest.md) for the proposed
 board-specific boot files, drivers, binaries and dependency checks against the
 current application.
 
 This document's measured baseline and detailed driver/plugin inventory are for
 the **Zero 2 W**. The application now also implements a Pi 4 H.264 path and a
-Pi 5 HEVC path; see [hardware targets and setup](hardware.md). A Pi 5 appliance
+Pi 5 HEVC path; see [hardware targets and setup](../hardware.md). A Pi 5 appliance
 needs AArch64 glibc/runtime libraries, its matched firmware/device tree and updated
 kernel, V4L2 stateless HEVC support, `h265parse` and `v4l2slh265dec` (`v4l2codecs`),
 the KMS SAND metadata adapter, and HEVC frame-inspection support in ffprobe.
@@ -42,7 +44,7 @@ additional plugin libraries, and launches `ffprobe` before playback.
 The current baseline is a physical Zero 2 W with Raspbian 13/Trixie, a 32-bit
 `armv7l` kernel (`6.18.50+rpt-rpi-v7`), and GStreamer 1.26.2. The Rust release
 is built on the Mac using an ARMv7 cross-toolchain and GStreamer 1.22 development
-libraries. See [hardware development](hardware.md) for deployment and evidence.
+libraries. See [hardware development](../hardware.md) for deployment and evidence.
 
 Hardware H.264 decoding and Rust DRM/KMS output have run successfully. The most
 recent 30-second test submitted 900 frames over ten loops; KMS reported 899
@@ -129,7 +131,7 @@ do not delete required modules simply because the application has no audio.
 In fixed-coordinator mode, run one designated coordinator on the LAN. If a Pi
 hosts it, supervise it as an additional process. In elected-coordinator mode,
 each player can take the coordinator role within the same process. Give each
-player durable writable election state. See [elected coordinator](rust.md#elected-coordinator).
+player durable writable election state. See [elected coordinator](../rust.md#elected-coordinator).
 
 For a minimal network with static IPs and an explicit coordinator address,
 neither DNS nor mDNS is essential to the application. Our current
@@ -186,7 +188,7 @@ delete arbitrary shared libraries from the reference image to chase size.
 
 ### Move full media validation out of every startup
 
-[`src/media.rs`](../src/media.rs) reads stream metadata at startup. The separate
+[`src/media.rs`](../../src/media.rs) reads stream metadata at startup. The separate
 `video-sync validate-media` command uses `ffprobe -show_frames` during
 installation and requires a software decoder for the target codec. A smaller
 runtime probe is possible if the full check runs on the provisioning host.
@@ -202,14 +204,14 @@ record size. Continuous per-frame SD logging is unsuitable for a minimal image;
 putting the same unbounded file on tmpfs would eventually exhaust RAM instead.
 
 The new unattended mode uses periodic summaries and size-bounded rotation; see
-[its logging policy](unattended.md). Keep full frame capture limited to diagnostics
+[its logging policy](../unattended.md). Keep full frame capture limited to diagnostics
 and collect all retained segments required by the timing report.
 
 ### Define long-lived service behavior
 
 The finite hardware runner remains a diagnostic tool. The application now also
 supports indefinite sessions, retry/backoff, session replacement, bounded health
-logs and Pi OS boot services; see [unattended playback](unattended.md). A restarted
+logs and Pi OS boot services; see [unattended playback](../unattended.md). A restarted
 player rejoins the existing timeline. A restarted coordinator creates a new
 readiness barrier/session; persistent coordinator timelines remain future work.
 

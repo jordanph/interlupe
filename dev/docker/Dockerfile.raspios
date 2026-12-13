@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 ARG PI_IMAGE_URL=https://downloads.raspberrypi.com/raspios_lite_armhf/images/raspios_lite_armhf-2026-10-06/2026-10-06-raspios-trixie-armhf-lite.img.xz
 ARG PI_IMAGE_SHA256=2c302771f34c67a0b7ae7aa2e0dcdd3eac660504be59193c011ba79d412e1632
-COPY tools/extract_pi_rootfs.py /extract.py
+COPY dev/docker/extract_pi_rootfs.py /extract.py
 RUN curl --fail --location --retry 3 "$PI_IMAGE_URL" -o /tmp/pi.img.xz \
     && echo "$PI_IMAGE_SHA256  /tmp/pi.img.xz" | sha256sum -c - \
     && python3 /extract.py /tmp/pi.img.xz /rootfs \
@@ -25,6 +25,5 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
     gstreamer1.0-plugins-bad gstreamer1.0-libav ffmpeg iproute2 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY tools /app/tools
-COPY dev/netem.sh /app/dev/netem.sh
-ENTRYPOINT ["/app/dev/netem.sh"]
+COPY dev /app/dev
+ENTRYPOINT ["/app/dev/docker/netem.sh"]

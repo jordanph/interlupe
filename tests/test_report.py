@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.report import analyze
+from dev.simulation.report import analyze
 
 
 class ReportTests(unittest.TestCase):

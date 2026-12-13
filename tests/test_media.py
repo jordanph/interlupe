@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from tools.media_validation import inspect
+from dev.media_validation import inspect
 
 
 class MediaTests(unittest.TestCase):
@@ -14,7 +14,7 @@ class MediaTests(unittest.TestCase):
                 key_frame=int(i == 0), pict_type="I" if i == 0 else "P") for i in range(90)])
 
     def inspect_fixture(self, data):
-        with patch("tools.media_validation.subprocess.run", return_value=subprocess.CompletedProcess(
+        with patch("dev.media_validation.subprocess.run", return_value=subprocess.CompletedProcess(
                 args=[], returncode=0, stdout=json.dumps(data))):
             return inspect("fixture.mp4")
 

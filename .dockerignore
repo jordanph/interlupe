@@ -4,5 +4,9 @@
 !Cargo.lock
 !src/**/*.rs
 !tests/**/*.rs
-!tools/*.py
-!dev/netem.sh
+!dev/__init__.py
+!dev/media*.py
+!dev/simulation/*.py
+!dev/hardware/*.py
+!dev/docker/extract_pi_rootfs.py
+!dev/docker/netem.sh

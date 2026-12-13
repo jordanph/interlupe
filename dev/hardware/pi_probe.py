@@ -7,8 +7,8 @@ import signal
 import sys
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.media_validation import inspect
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from dev.media_validation import inspect
 
 
 def main():

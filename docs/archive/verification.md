@@ -1,5 +1,5 @@
 > Historical verification of the retired Python prototype. Commands below refer
-> to that revision; use [development.md](development.md) for current Rust workflows.
+> to that revision; use [development.md](../development.md) for current Rust workflows.
 
 # Container verification — 1 November 2026
 

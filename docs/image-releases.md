@@ -77,8 +77,8 @@ test signs it with an ephemeral test key. See the [test command](../installer/RE
 3. Use local images in Output. Check real HDMI playback and power-cycle
    recovery on each board. Test a mixed set on Ethernet and Wi-Fi, start one
    player first and check that the late joiner catches up without restarting
-   the incumbent. Check visible sync across a loop. Verify redistribution
-   notices and corresponding source availability before public release.
+   the incumbent. Check visible sync across a loop. Complete the
+   [distribution checklist](distribution.md) before public release.
 4. From `main`, run **Promote tested player images** with the successful build
    run ID and the tested manifest SHA-256. The job verifies the digest, signs
    the exact manifest bytes with Ed25519, checks the configured public key,

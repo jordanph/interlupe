@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.pair_report import analyze
+from dev.hardware.pair_report import analyze
 
 
 class PairReportTests(unittest.TestCase):

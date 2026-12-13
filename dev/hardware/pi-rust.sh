@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build on the Mac; deploy/run directly on an explicitly named Pi over SSH.
 set -eu
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 action=${1:-}
 host=${2:-}
 # Select the installed OS architecture; ARM64 defaults to the Pi 5 HEVC path.
@@ -15,22 +15,22 @@ case "$pi_arch" in
 esac
 case "$action" in
   build)
-    docker buildx build -f dev/Dockerfile.pi-rust --build-arg "PI_ARCH=$pi_arch" \
+    docker buildx build -f dev/docker/Dockerfile.pi-rust --build-arg "PI_ARCH=$pi_arch" \
       --output "type=local,dest=$build_dir" .
     exit
     ;;
   deploy|smoke|display) ;;
-  *) echo 'Usage: tools/pi-rust.sh build | deploy|smoke|display user@hostname' >&2; exit 2 ;;
+  *) echo 'Usage: dev/hardware/pi-rust.sh build | deploy|smoke|display user@hostname' >&2; exit 2 ;;
 esac
 case "$host" in ''|-*|*[!a-zA-Z0-9_@.:-]*) echo 'An explicit valid SSH destination is required' >&2; exit 2 ;; esac
 if [ "$action" = deploy ]; then
     binary=$build_dir/video-sync
-    test -f "$binary" || { echo 'Run tools/pi-rust.sh build first' >&2; exit 1; }
+    test -f "$binary" || { echo 'Run dev/hardware/pi-rust.sh build first' >&2; exit 1; }
     digest=$(shasum -a 256 "$binary" | awk '{print $1}')
     ssh -o BatchMode=yes "$host" "test \"\$(getconf LONG_BIT)\" = $bits && test \"\$(uname -m)\" = $machine"
     ssh -o BatchMode=yes "$host" "mkdir -p ~/video-sync/releases/$digest ~/video-sync/tools ~/video-sync/media"
     rsync -az "$binary" "$build_dir/build-info.txt" "$host:video-sync/releases/$digest/"
-    rsync -az tools/pi_rust_smoke.py "$host:video-sync/tools/"
+    rsync -az dev/hardware/pi_rust_smoke.py "$host:video-sync/tools/"
     rsync -az media/ "$host:video-sync/media/"
     # Verify the uploaded binary and runtime dependencies before switching current.
     ssh -o BatchMode=yes "$host" "set -eu

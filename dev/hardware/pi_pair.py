@@ -14,11 +14,11 @@ import sys
 import time
 import uuid
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tools.pair_report import analyze
+from dev.hardware.pair_report import analyze
 
-PROBE = (ROOT / "tools/pi_pair_probe.py").read_text()
+PROBE = (ROOT / "dev/hardware/pi_pair_probe.py").read_text()
 
 
 def ssh(host, config, **kwargs):
@@ -161,7 +161,7 @@ def main():
         run=run_id, coordinators=args.coordinators, decoder_a=args.decoder_a, decoder_b=args.decoder_b,
         media_a=args.media_a, media_b=args.media_b), indent=2) + "\n")
     (out / "probe.py").write_text(PROBE)
-    (out / "pair_report.py").write_text((ROOT / "tools/pair_report.py").read_text())
+    (out / "pair_report.py").write_text((ROOT / "dev/hardware/pair_report.py").read_text())
     print(f"Evidence: {out}", flush=True)
     coordinators = ("a", "b") if args.coordinators == "both" else (args.coordinators,)
     results = [session(args, coordinator, run_id, out, hosts, metadata) for coordinator in coordinators]

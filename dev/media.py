@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.media_validation import inspect
+from dev.media_validation import inspect
 
 
 def main():

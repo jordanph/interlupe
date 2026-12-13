@@ -171,7 +171,7 @@ coordinator with `sudo systemctl restart video-sync-coordinator`.
 Deploying a new checksum release switches `current` but does not replace a
 running service process. Restart the relevant units after deployment. To roll
 back, atomically switch `current` to a retained compatible release using the same
-symlink/move flow as `tools/pi-rust.sh`, then restart units. Older releases without
+symlink/move flow as `dev/hardware/pi-rust.sh`, then restart units. Older releases without
 `--continuous` cannot run these units; disable services before reverting to them.
 
 ## Acceptance
@@ -192,7 +192,7 @@ It uses the deployed binaries and matching 720p fixtures, refuses to interfere
 with existing playback, restarts its own player/coordinator children, and collects
 logs and a report under `artifacts/pi-runs/recovery-*/`. It stops all its processes
 on completion. This verifies decoder/session recovery, not boot services or HDMI
-presentation. Add `--display-b` when invoking `tools/pi_recovery.py` directly
+presentation. Add `--display-b` when invoking `dev/hardware/pi_recovery.py` directly
 to exercise Pi 5 KMS resource recreation with a connected display; video-a
 continues in hardware-decode mode.
 

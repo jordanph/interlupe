@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.pi_service import main, render
+from dev.hardware.pi_service import main, render
 
 
 class ServiceTests(unittest.TestCase):

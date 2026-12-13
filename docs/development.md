@@ -47,7 +47,7 @@ same-host monotonic timestamps, not physical display presentation.
 ## Docker and media fixtures
 
 Install Docker Desktop with Compose supporting `docker compose wait`.
-`dev/Dockerfile` builds the Rust application with GStreamer enabled and runs
+`dev/docker/Dockerfile` builds the Rust application with GStreamer enabled and runs
 feature-enabled Clippy/unit tests. The runtime contains the Rust binary plus
 Python development tools; it contains no Python coordinator or player.
 
@@ -74,13 +74,13 @@ With FFmpeg installed locally, `make fixtures` generates the same clips.
 Generation refuses to overwrite existing MP4s. Validate an existing set with:
 
 ```sh
-python3 tools/media.py validate media/player-a.mp4 media/player-b.mp4
+python3 dev/media.py validate media/player-a.mp4 media/player-b.mp4
 ```
 
-The fixture validator in `tools/media_validation.py` checks H.264, constant 30 fps
+The fixture validator in `dev/media_validation.py` checks H.264, constant 30 fps
 from frame zero, no B frames, first keyframe, and matching frame counts,
-dimensions, and keyframe positions across files. The Rust player separately
-validates its media and prerolls before READY. This is intentionally strict
+dimensions, and keyframe positions across files. The installer scans frames during installation. The player checks
+stream metadata at startup and prerolls before READY. This is intentionally strict
 initial media tooling, not a general transcoder.
 
 On a host with GStreamer development libraries/plugins installed:
@@ -96,7 +96,7 @@ Neither decode mode nor the resulting report measures HDMI presentation.
 ## Network faults
 
 ```sh
-COMPOSE_FILE=compose.yaml:dev/compose.netem.yaml ./test-sync.sh docker
+COMPOSE_FILE=compose.yaml:dev/docker/compose.netem.yaml ./test-sync.sh docker
 ```
 
 This applies 8 ms ±6 ms normally distributed egress delay and 1% packet loss to
@@ -107,7 +107,7 @@ cause the report to fail. During a longer run you can also use
 
 ## Official Pi OS diagnostic container
 
-`dev/Dockerfile.raspios` retains the official 2026-10-06 Raspberry Pi OS Lite
+`dev/docker/Dockerfile.raspios` retains the official 2026-10-06 Raspberry Pi OS Lite
 32-bit rootfs extraction and checksum verification. It now contains only Python
 hardware diagnostics and fixture tools. The Rust binary is not cross-compiled
 or installed by this image.
@@ -118,7 +118,7 @@ make pi
 ./test-sync.sh pi
 ```
 
-This builds/runs `pi-probe` from `dev/compose.raspios.yaml` as `linux/arm/v7`.
+This builds/runs `pi-probe` from `dev/docker/compose.raspios.yaml` as `linux/arm/v7`.
 It is a single-device software-decode diagnostic, not a synchronized application
 session. The download/extraction needs several GB of Docker disk space.
 Docker supplies its Linux VM kernel; the Pi firmware, decoder, HDMI, Wi-Fi,
@@ -177,10 +177,10 @@ configure a GstNetClientClock.
    pipeline. Hardware element availability is not assumed:
 
    ```sh
-   tools/pi.sh doctor pi@video-a.local
-   tools/pi.sh deploy pi@video-a.local
-   tools/pi.sh decode pi@video-a.local
-   tools/pi.sh display pi@video-a.local
+   dev/hardware/pi.sh doctor pi@video-a.local
+   dev/hardware/pi.sh deploy pi@video-a.local
+   dev/hardware/pi.sh decode pi@video-a.local
+   dev/hardware/pi.sh display pi@video-a.local
    ```
 
 `deploy` copies the standalone diagnostic probe, its media validator, and local media into

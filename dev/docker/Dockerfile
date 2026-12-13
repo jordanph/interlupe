@@ -22,8 +22,7 @@ WORKDIR /app
 COPY --from=build /app/target/release/video-sync /usr/local/bin/video-sync
 COPY --from=build /tmp/decode-tests /usr/local/libexec/video-sync-decode-tests
 COPY --from=build /tmp/backend-tests /usr/local/libexec/video-sync-backend-tests
-COPY tools ./tools
-COPY dev/netem.sh ./dev/netem.sh
-ENTRYPOINT ["/app/dev/netem.sh"]
+COPY dev ./dev
+ENTRYPOINT ["/app/dev/docker/netem.sh"]
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 VIDEO_SYNC_TEST_BINARY=/usr/local/bin/video-sync XDG_CACHE_HOME=/tmp/video-sync-cache
-CMD ["python3", "tools/run_lab.py", "--rust-binary", "/usr/local/bin/video-sync", "--backend", "gstreamer", "--output", "/artifacts"]
+CMD ["python3", "dev/simulation/run_lab.py", "--rust-binary", "/usr/local/bin/video-sync", "--backend", "gstreamer", "--output", "/artifacts"]
