@@ -53,6 +53,12 @@ pub struct PlayerArgs {
     /// Write periodic health summaries instead of per-frame diagnostics.
     #[arg(long)]
     pub summary: bool,
+    /// Sample health every second and log individual scheduler gaps.
+    #[arg(long)]
+    pub verbose_health: bool,
+    /// Optional second rotating log, e.g. on the SD card.
+    #[arg(long)]
+    pub persist_health: Option<PathBuf>,
     /// Maximum bytes per log file (one previous file is retained).
     #[arg(long, default_value_t = 4_194_304)]
     pub log_bytes: u64,
@@ -178,6 +184,18 @@ fn validate(session: &Session) -> Result<()> {
 
 pub fn run(args: PlayerArgs) -> Result<()> {
     validate_args(&args)?;
+    let mut output = Telemetry::new(&args.output, args.log_bytes)?;
+    if let Some(path) = &args.persist_health {
+        ensure!(path != &args.output, "use a separate persistent log");
+        output.mirror(path);
+    }
+    if args.continuous {
+        output.record(
+            &json!({"event":"startup","node":args.node,"uptime_s":monotonic(),
+            "pid":std::process::id(),"backend":format!("{:?}",args.backend),
+            "decoder":format!("{:?}",args.decoder),"verbose":args.verbose_health}),
+        )?;
+    }
     let cluster = args
         .cluster
         .as_ref()
@@ -188,7 +206,9 @@ pub fn run(args: PlayerArgs) -> Result<()> {
                 .context("election state path required")?;
             Cluster::start(config, state, &args.node)
         })
-        .transpose()?;
+        .transpose().inspect_err(|e| {
+            let _ = output.record(&json!({"event":"cluster_error","node":args.node,"uptime_s":monotonic(),"error":format!("{e:#}")}));
+        })?;
     let coordinator = cluster.as_ref().map_or_else(
         || Coordinator::Static(args.coordinator.clone()),
         |cluster| Coordinator::Elected(cluster.route.clone()),
@@ -196,7 +216,15 @@ pub fn run(args: PlayerArgs) -> Result<()> {
     let mut delay = 1u64;
     loop {
         let mut active_since = None;
-        let result = run_session(&args, &coordinator, &mut active_since);
+        let result = run_session(&args, &coordinator, &mut active_since, &mut output);
+        if let Err(error) = &result {
+            let transition = error.is::<CoordinatorAvailable>();
+            if !transition || args.continuous {
+                output.record(&json!({"event":if transition {"joining"} else {"error"},
+                    "node":args.node,"uptime_s":monotonic(),"error":format!("{error:#}"),
+                    "phase":if active_since.is_some() {"playback"} else {"preparation"}}))?;
+            }
+        }
         if let Coordinator::Elected(route) = &coordinator {
             route.clear_local_playback();
         }
@@ -213,11 +241,10 @@ pub fn run(args: PlayerArgs) -> Result<()> {
         if active_since.is_some_and(|started| monotonic() - started >= 30.0) {
             delay = 1;
         }
-        eprintln!(
-            "{}",
-            json!({"event": "reacquire", "retry_s": delay,
-            "reason": result.err().map(|e| format!("{e:#}")).unwrap_or_else(|| "session ended".into())})
-        );
+        let retry = json!({"event": "reacquire", "node":args.node,"uptime_s":monotonic(),"retry_s": delay,
+            "reason": result.err().map(|e| format!("{e:#}")).unwrap_or_else(|| "session ended".into())});
+        output.record(&retry)?;
+        eprintln!("{retry}");
         thread::sleep(Duration::from_secs(delay));
         delay = (delay * 2).min(30);
     }
@@ -245,7 +272,9 @@ fn run_session(
     args: &PlayerArgs,
     coordinator: &Coordinator,
     active_since: &mut Option<f64>,
+    output: &mut Telemetry,
 ) -> Result<()> {
+    let started = monotonic();
     let clock = Arc::new(VirtualClock::new(args.offset_ms, args.drift_ppm));
     let mut backend = backend::create(args.backend, &args.media, args.decoder)?;
     let measurement = backend.measurement();
@@ -310,10 +339,9 @@ fn run_session(
         thread::sleep(Duration::from_millis(100));
     };
     *active_since = Some(monotonic());
-    let mut output = Telemetry::new(&args.output, args.log_bytes)?;
     let mode = if local_playback { "local" } else { "shared" };
     output.record(
-        &json!({"event": "prepared", "node": args.node, "mode": mode, "measurement": measurement, "config": config, "offset_ms": args.offset_ms, "drift_ppm": args.drift_ppm}),
+        &json!({"event": "prepared", "uptime_s":monotonic(), "prepare_ms":(monotonic()-started)*1000.0, "node": args.node, "mode": mode, "measurement": measurement, "config": config, "offset_ms": args.offset_ms, "drift_ppm": args.drift_ppm}),
     )?;
     let stop = Arc::new(AtomicBool::new(false));
     let shared = Arc::new(AtomicBool::new(!local_playback));
@@ -421,6 +449,7 @@ fn run_session(
                 ));
                 continue;
             }
+            let dispatch = monotonic();
             backend.deliver(target)?;
             let oracle = monotonic(); // Measurement only; never drives frame selection.
             let mode = if shared.load(Ordering::Relaxed) {
@@ -447,15 +476,26 @@ fn run_session(
                 "dropped": skipped, "measurement": measurement}),
             )?;
             }
+            if args.verbose_health && skipped > 0 {
+                output.record(&json!({"event":"frame_gap","node":args.node,"session_id":config.session_id,
+                    "uptime_s":oracle,"absolute_frame":target,"skipped":skipped,"deliver_ms":(oracle-dispatch)*1000.0}))?;
+            }
             if oracle >= next_health {
                 if args.summary || args.continuous {
-                    output.record(&json!({"event": "health", "node": args.node, "mode": mode,
+                    let (leader, election_term) = match coordinator {
+                        Coordinator::Elected(route) => route.leader().unzip(),
+                        Coordinator::Static(address) => (Some(address.clone()), None),
+                    };
+                    output.record(&json!({"event": "health", "uptime_s":oracle,
+                        "leader":leader, "term":election_term, "clock_offset_ms":clock_error*1000.0,
+                        "deliver_ms":(oracle-dispatch)*1000.0, "session_elapsed_s":oracle-started,
+                        "submission_lateness_ms":(now + (oracle-dispatch) - timeline.due(target))*1000.0, "node": args.node, "mode": mode,
                         "session_id": config.session_id, "absolute_frame": target,
                         "loop": loop_number, "frame": frame, "delivered": delivered,
                         "dropped": dropped, "sync_age_s": age, "rtt_ms": rtt * 1000.0,
                         "measurement": measurement}))?;
                 }
-                next_health = oracle + 10.0;
+                next_health = oracle + if args.verbose_health { 1.0 } else { 10.0 };
             }
             previous = target;
             if target + 1 < count {
@@ -472,12 +512,6 @@ fn run_session(
     worker
         .join()
         .map_err(|_| anyhow::anyhow!("clock synchronization worker panicked"))?;
-    if let Err(error) = &result
-        && !error.is::<CoordinatorAvailable>()
-    {
-        output
-            .record(&json!({"event": "error", "node": args.node, "error": format!("{error:#}")}))?;
-    }
     result?;
     println!(
         "{}",

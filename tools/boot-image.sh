@@ -23,6 +23,11 @@ docker run --rm --name "$volume-$board" --user "$(id -u):$(id -g)" \
     --mount "type=bind,source=$export_dir,target=/export" \
     video-sync-image-builder bash -ec '
         mkdir -p "$HOME"
+        if [[ $3 == player ]]; then
+            /project/image/build.sh /work video-sync "$1"
+            cp "/work/$2/target/usr/bin/video-sync" /export/video-sync
+            exit
+        fi
         /project/image/build.sh /work all "$1"
         cp --sparse=always "/work/$2/images/"{sdcard.img,boot.vfat,rootfs.ext4,data.ext4,SHA256SUMS,sdcard.img.provisioning.sha256,rootfs-files.sha256,rootfs-symlinks.txt} /export/
-    ' bash "$board" "$output"
+    ' bash "$board" "$output" "${2:-all}"

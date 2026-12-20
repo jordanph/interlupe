@@ -13,6 +13,7 @@ pub struct Telemetry {
     file: File,
     size: u64,
     limit: u64,
+    mirror: Option<Box<Telemetry>>,
 }
 
 impl Telemetry {
@@ -30,12 +31,31 @@ impl Telemetry {
             file,
             size,
             limit,
+            mirror: None,
         })
+    }
+
+    pub fn mirror(&mut self, path: &Path) {
+        match Self::new(path, self.limit) {
+            Ok(log) => self.mirror = Some(Box::new(log)),
+            Err(error) => eprintln!("persistent log unavailable: {error}"),
+        }
     }
 
     pub fn record(&mut self, value: &impl Serialize) -> Result<()> {
         let mut bytes = serde_json::to_vec(value)?;
         bytes.push(b'\n');
+        self.append(&bytes)?;
+        if let Some(log) = &mut self.mirror
+            && let Err(error) = log.append(&bytes)
+        {
+            self.mirror = None;
+            eprintln!("persistent logging stopped: {error}");
+        }
+        Ok(())
+    }
+
+    fn append(&mut self, bytes: &[u8]) -> Result<()> {
         ensure!(
             bytes.len() as u64 <= self.limit,
             "telemetry record exceeds log limit"
@@ -46,7 +66,7 @@ impl Telemetry {
             self.file = File::create(&self.path)?;
             self.size = 0;
         }
-        self.file.write_all(&bytes)?;
+        self.file.write_all(bytes)?;
         self.size += bytes.len() as u64;
         Ok(())
     }

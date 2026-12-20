@@ -18,6 +18,51 @@ pub struct ExportRequest {
     pub base_images: BTreeMap<Board, image::Source>,
     pub players: Vec<Player>,
     pub network: Network,
+    pub developer: Option<Developer>,
+}
+
+pub struct Developer {
+    pub key: PathBuf,
+    pub verbose: bool,
+    pub persistent: bool,
+}
+
+fn public_key(path: &Path) -> Result<String> {
+    let message = "Choose one OpenSSH public key (.pub), without options.";
+    let mut bytes = Vec::new();
+    use std::io::Read;
+    File::open(path)?.take(16385).read_to_end(&mut bytes)?;
+    let input = std::str::from_utf8(&bytes).context(message)?;
+    ensure!(bytes.len() <= 16384 && input.lines().count() == 1, message);
+    let mut parts = input.split_ascii_whitespace();
+    let kind = parts.next().context(message)?;
+    let data = parts.next().context(message)?;
+    ensure!(
+        matches!(
+            kind,
+            "ssh-ed25519"
+                | "ssh-rsa"
+                | "ecdsa-sha2-nistp256"
+                | "ecdsa-sha2-nistp384"
+                | "ecdsa-sha2-nistp521"
+                | "sk-ssh-ed25519@openssh.com"
+                | "sk-ecdsa-sha2-nistp256@openssh.com"
+        ),
+        message
+    );
+    let key = format!("{kind} {data}\n");
+    let mut tmp = tempfile::NamedTempFile::new()?;
+    tmp.write_all(key.as_bytes())?;
+    ensure!(
+        std::process::Command::new("/usr/bin/ssh-keygen")
+            .arg("-lf")
+            .arg(tmp.path())
+            .output()?
+            .status
+            .success(),
+        message
+    );
+    Ok(key)
 }
 
 pub enum Network {
@@ -51,6 +96,7 @@ pub struct Clip {
 }
 
 pub struct ExportResult {
+    pub access: Option<Access>,
     pub directory: PathBuf,
     pub frames: u32,
     pub fps: u32,
@@ -169,7 +215,14 @@ pub fn valid_name(name: &str) -> bool {
         && !name.ends_with('-')
 }
 
+pub struct Access {
+    pub hosts: Vec<String>,
+    pub private_wifi: Option<(String, String)>,
+}
+
 pub struct Batch {
+    pub access: Option<Access>,
+    developer: Option<(String, String)>,
     pub images: Vec<PlannedImage>,
     suffix: String,
     cluster: Vec<u8>,
@@ -200,6 +253,20 @@ pub fn prepare(
         "choose 1–16 players"
     );
     let offline = matches!(request.network, Network::Offline);
+    let developer = request
+        .developer
+        .map(|options| -> Result<_> {
+            ensure!(!offline, "Choose Ethernet or Wi-Fi for SSH.");
+            let mut flags = "ssh\n".to_string();
+            if options.verbose {
+                flags.push_str("verbose\n");
+            }
+            if options.persistent {
+                flags.push_str("persistent\n");
+            }
+            Ok((public_key(&options.key)?, flags))
+        })
+        .transpose()?;
     let ethernet = matches!(request.network, Network::Ethernet);
     ensure!(
         !offline || request.players.len() == 1,
@@ -270,6 +337,11 @@ pub fn prepare(
             "choose a newer {} base image with private Wi-Fi support",
             board.label()
         );
+        ensure!(
+            developer.is_none() || base.supports_developer()?,
+            "Rebuild the {} base image for Developer Mode.",
+            board.label()
+        );
         bases.insert(board, base);
     }
 
@@ -281,7 +353,7 @@ pub fn prepare(
         .map(|player| {
             (
                 player.name.as_str(),
-                if offline {
+                if request.players.len() == 1 {
                     "127.0.0.1:9401".to_owned()
                 } else {
                     format!("{}-{suffix}.local:9401", player.name)
@@ -312,8 +384,28 @@ pub fn prepare(
             base: request.base_images[&player.board].clone(),
         });
     }
+    let access = developer.as_ref().map(|_| Access {
+        hosts: images
+            .iter()
+            .map(|player| {
+                if private.is_some() {
+                    format!("10.42.0.{}", player.rank)
+                } else {
+                    player.hostname.clone().expect("networked developer player")
+                }
+            })
+            .collect(),
+        private_wifi: private.as_ref().map(|config| {
+            (
+                format!("vs-{suffix}-"),
+                config.split_whitespace().last().unwrap().to_owned(),
+            )
+        }),
+    });
     Ok((
         Batch {
+            developer,
+            access,
             images,
             cluster,
             private,
@@ -343,6 +435,13 @@ impl Batch {
         fs::write(content.join("cluster.json"), &self.cluster)?;
         fs::write(content.join("node"), format!("{}\n", player.name))?;
         fs::write(content.join("hostname"), format!("{hostname}\n"))?;
+        if let Some((key, flags)) = &self.developer {
+            for (file, value) in [("authorized_keys", key), ("developer", flags)] {
+                let path = content.join(file);
+                fs::write(&path, value)?;
+                fs::set_permissions(path, fs::Permissions::from_mode(0o644))?;
+            }
+        }
         if self.ethernet {
             File::create(content.join("ethernet"))?;
         }
@@ -447,6 +546,7 @@ pub fn export(
     ensure!(!directory.exists(), "export folder already exists");
     fs::rename(staging.path(), &directory).context("publish the completed images")?;
     Ok(ExportResult {
+        access: batch.access,
         directory,
         frames,
         fps: 30,
@@ -580,6 +680,36 @@ mod tests {
         verify_exports(bases, &boards, Network::Ethernet)
     }
 
+    const KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINBFVRZ6QKrHJoiAABIMgldKfxAvYvh+t/+Ckjm6EWtT";
+
+    #[test]
+    fn strip_comments_and_reject_private_keys_options_and_extra_lines() -> Result<()> {
+        let tmp = tempfile::NamedTempFile::new()?;
+        fs::write(tmp.path(), format!("{KEY} local@example.org\n"))?;
+        assert_eq!(public_key(tmp.path())?, format!("{KEY}\n"));
+        for invalid in [
+            "-----BEGIN OPENSSH PRIVATE KEY-----".into(),
+            "ssh-ed25519 abc".into(),
+            format!("restrict {KEY}"),
+            format!("{KEY}\n{KEY}"),
+        ] {
+            fs::write(tmp.path(), invalid)?;
+            assert!(public_key(tmp.path()).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires developer base, media and image tools"]
+    fn exports_single_developer() -> Result<()> {
+        verify_exports(
+            BTreeMap::from([(Board::Zero2w, fixture_base("VIDEO_SYNC_TEST_BASE")?)]),
+            &[Board::Zero2w],
+            Network::Ethernet,
+        )
+    }
+
     fn fixture_base(variable: &str) -> Result<PathBuf> {
         std::env::var_os(variable)
             .map(PathBuf::from)
@@ -629,8 +759,16 @@ mod tests {
         let private = matches!(network, Network::Private { .. });
         let wifi = matches!(network, Network::Wifi(_));
         let ethernet = matches!(network, Network::Ethernet);
+        let key = tempfile::NamedTempFile::new()?;
+        fs::write(key.path(), KEY)?;
+        let developer = private || ethernet;
         let result = export(
             ExportRequest {
+                developer: developer.then(|| Developer {
+                    key: key.path().into(),
+                    verbose: true,
+                    persistent: true,
+                }),
                 base_images: base_images
                     .into_iter()
                     .map(|(board, path)| (board, image::Source::Local(path)))
@@ -692,7 +830,24 @@ mod tests {
             );
             let hostname = String::from_utf8(inspect_inode("cat /hostname")?)?;
             assert_matches_network_files(&inspect_inode, wifi, ethernet, private)?;
+            let files = String::from_utf8(inspect_inode("ls -p /")?)?;
+            assert_eq!(files.contains("/authorized_keys/"), developer);
+            assert_eq!(files.contains("/developer/"), developer);
+            assert_eq!(result.access.is_some(), developer);
+            if developer {
+                assert_eq!(
+                    inspect_inode("cat /authorized_keys")?,
+                    format!("{KEY}\n").as_bytes()
+                );
+                assert_eq!(
+                    inspect_inode("cat /developer")?,
+                    b"ssh\nverbose\npersistent\n"
+                );
+                assert!(files.contains("/100644/0/0/authorized_keys/"), "{files}");
+            }
             if private {
+                let access = result.access.as_ref().unwrap();
+                assert_eq!(access.hosts, ["10.42.0.1", "10.42.0.2"]);
                 let config = String::from_utf8(inspect_inode("cat /private-wifi")?)?;
                 let fields: Vec<_> = config.split_whitespace().collect();
                 assert_eq!(fields.len(), 5);
@@ -721,7 +876,11 @@ mod tests {
             let peer = if wifi || ethernet || private {
                 let hostname = format!("{}.local", hostname.trim());
                 assert_eq!(exported.hostname.as_deref(), Some(hostname.as_str()));
-                format!("{hostname}:9401")
+                if boards.len() == 1 {
+                    "127.0.0.1:9401".to_string()
+                } else {
+                    format!("{hostname}:9401")
+                }
             } else {
                 assert!(exported.hostname.is_none());
                 "127.0.0.1:9401".to_owned()

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Entered after start-stop-daemon switches to player.
+set -eu
+[ "$(id -u)" = 1200 ] || exit 1
+if grep -qx verbose /data/developer; then
+    set -- "$@" --verbose-health
+fi
+if grep -qx persistent /data/developer; then
+    set -- "$@" --persist-health /data/state/health.jsonl
+fi
+while [ -f /run/developer/paused ]; do sleep 1; done
+program=/usr/bin/video-sync
+if [ -x /run/developer/video-sync ]; then
+    program=/run/developer/video-sync
+fi
+echo "$$" > /run/video-sync/player.pid
+exec "$program" "$@"

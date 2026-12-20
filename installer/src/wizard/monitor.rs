@@ -1,0 +1,329 @@
+use super::{
+    view::{card, column, label, muted, row},
+    *,
+};
+use gpui::{ClipboardItem, Div, Timer, div, prelude::*};
+use gpui_component::{
+    ActiveTheme,
+    button::{Button, ButtonVariants},
+    input::Input,
+};
+use std::{process::Command, time::Duration};
+
+pub(super) struct Monitor {
+    pub(super) open: bool,
+    input: Entity<InputState>,
+    generation: u64,
+    running: bool,
+    samples: BTreeMap<String, Sample>,
+    error: Option<String>,
+}
+
+#[derive(Default)]
+struct Sample {
+    cpu: Option<(u64, u64)>,
+    lines: Vec<String>,
+}
+
+impl Monitor {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Wizard>) -> Self {
+        Self {
+            open: false,
+            input: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Player hostnames or IP addresses, separated by spaces")
+            }),
+            generation: 0,
+            running: false,
+            samples: BTreeMap::new(),
+            error: None,
+        }
+    }
+    fn stop(&mut self) {
+        self.running = false;
+        self.generation += 1;
+    }
+}
+
+fn hosts(input: &str) -> Option<BTreeSet<String>> {
+    let hosts: BTreeSet<_> = input.split_whitespace().map(str::to_owned).collect();
+    ((1..=MAX_PLAYERS).contains(&hosts.len())
+        && hosts.iter().all(|h| {
+            h.len() <= 253
+                && !h.starts_with('-')
+                && h.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        }))
+    .then_some(hosts)
+}
+
+fn poll(host: &str) -> Result<String, String> {
+    let result = Command::new("/usr/bin/ssh")
+        .args([
+            "-nT",
+            "-oBatchMode=yes",
+            "-oConnectTimeout=4",
+            "-oServerAliveInterval=4",
+            "-oServerAliveCountMax=1",
+            "-oStrictHostKeyChecking=yes",
+            &format!("player@{host}"),
+            "video-debug status",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !result.status.success() {
+        return Err(format!(
+            "SSH failed · {}",
+            String::from_utf8_lossy(&result.stderr)
+                .trim()
+                .chars()
+                .take(220)
+                .collect::<String>()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&result.stdout).into_owned())
+}
+
+fn sample(text: &str, previous: Option<(u64, u64)>) -> Option<Sample> {
+    let mut rows = text.lines();
+    let build = rows.next()?;
+    let uptime = rows
+        .next()?
+        .split_whitespace()
+        .next()?
+        .parse::<f64>()
+        .ok()?;
+    let temp = rows
+        .next()?
+        .parse::<f64>()
+        .map(|t| format!("{:.1} °C", t / 1000.))
+        .unwrap_or_else(|_| "—".into());
+    let memory = rows.next()?.parse::<u64>().ok()? / 1024;
+    let load = rows.next()?.split_whitespace().next()?;
+    let signal = rows.next()?.trim_end_matches('.');
+    let power = match rows.next()? {
+        "1" => "Low voltage",
+        "0" => "Voltage OK",
+        _ => "Voltage unavailable",
+    };
+    let counters = rows
+        .next()?
+        .split_whitespace()
+        .skip(1)
+        .take(8)
+        .map(str::parse::<u64>)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    let total = counters.iter().sum::<u64>();
+    let idle = *counters.get(3)? + *counters.get(4)?;
+    let cpu = match previous {
+        Some((a, b)) if total > a && idle >= b => format!(
+            "{:.0}%",
+            100. * (1. - (idle - b) as f64 / (total - a) as f64)
+        ),
+        _ => "—".into(),
+    };
+    let mut lines = vec![
+        format!("{build} · up {uptime:.0}s · CPU {cpu} · load {load} · {memory} MiB available"),
+        format!(
+            "{temp} · {power} · Wi-Fi {}",
+            if signal == "-" {
+                "—".to_owned()
+            } else {
+                format!("{signal} dBm")
+            }
+        ),
+    ];
+    let events: Vec<serde_json::Value> = rows
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    if let Some(last) = events.last() {
+        let age = uptime - last["uptime_s"].as_f64().unwrap_or(0.);
+        lines.push(format!(
+            "Latest event · {} · {age:.1}s ago",
+            last["event"].as_str().unwrap_or("unknown")
+        ));
+        if let Some(reason) = last["reason"].as_str().or(last["error"].as_str()) {
+            lines.push(reason.into());
+        }
+        if let Some(h) = events
+            .iter()
+            .rev()
+            .take_while(|v| matches!(v["event"].as_str(), Some("health" | "frame_gap")))
+            .find(|v| v["event"] == "health")
+        {
+            lines.push(format!(
+                "{} · {} · leader {} · term {} · frame {} · skipped {}",
+                h["node"].as_str()?,
+                h["mode"].as_str()?,
+                h["leader"].as_str().unwrap_or("—"),
+                h["term"],
+                h["absolute_frame"],
+                h["dropped"]
+            ));
+            lines.push(format!(
+                "Clock mapping {:+.1} ms · RTT {:.1} ms · sync age {:.2}s · delivery {:.1} ms",
+                h["clock_offset_ms"].as_f64()?,
+                h["rtt_ms"].as_f64()?,
+                h["sync_age_s"].as_f64()?,
+                h["deliver_ms"].as_f64()?
+            ));
+            lines.push(format!(
+                "Session {} · sample {:.1}s old",
+                h["session_id"].as_str()?,
+                uptime - h["uptime_s"].as_f64()?
+            ));
+        }
+    } else {
+        lines.push("Waiting for player telemetry".into());
+    }
+    Some(Sample {
+        cpu: Some((total, idle)),
+        lines,
+    })
+}
+
+fn copy(id: impl Into<gpui::ElementId>, title: &'static str, value: String) -> Button {
+    Button::new(id)
+        .outline()
+        .label(title)
+        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(value.clone())))
+}
+
+impl Wizard {
+    pub(super) fn access(&self) -> Option<&provision::Access> {
+        self.result
+            .as_ref()
+            .and_then(|r| r.access.as_ref())
+            .or_else(|| self.batch.as_ref()?.access.as_ref())
+    }
+    pub(super) fn access_view(&self, access: &provision::Access, cx: &Context<Self>) -> Div {
+        card(cx).child(label("Developer access"))
+            .when_some(access.private_wifi.as_ref(),|view,(prefix,key)|view
+                .child(muted(cx).child(format!("Join {prefix}<host rank> with the raw WPA2 key. Set your Mac to 10.42.0.250 with subnet mask 255.255.255.0. Restore DHCP afterwards.")))
+                .child(copy("copy-psk","Copy private Wi-Fi key",key.clone())))
+            .children(access.hosts.iter().enumerate().map(|(i,host)|row().flex_wrap()
+                .child(label(format!("{} · {host}",self.players[i].name.read(cx).value())))
+                .child(copy(("ssh",i),"Copy SSH command",format!("ssh player@{host}")))))
+    }
+
+    pub(super) fn open_monitor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(access) = self.access() {
+            let names = access.hosts.join(" ");
+            self.monitor
+                .input
+                .update(cx, |input, cx| input.set_value(names, window, cx));
+        }
+        self.monitor.open = true;
+        self.monitor.samples.clear();
+        self.monitor.error = None;
+        cx.notify();
+    }
+
+    fn start_monitor(&mut self, cx: &mut Context<Self>) {
+        let Some(hosts) = hosts(&self.monitor.input.read(cx).value()) else {
+            self.monitor.error = Some("Enter 1–16 hostnames or IPv4 addresses.".into());
+            cx.notify();
+            return;
+        };
+        self.monitor.samples.clear();
+        self.monitor.running = true;
+        self.monitor.error = None;
+        let generation = self.monitor.generation;
+        for host in hosts {
+            self.monitor.samples.insert(host.clone(), Sample::default());
+            cx.spawn(async move |wizard, cx| {
+                loop {
+                    let target = host.clone();
+                    let result = cx.background_spawn(async move { poll(&target) }).await;
+                    if !wizard
+                        .update(cx, |wizard, cx| {
+                            if wizard.monitor.generation != generation {
+                                return false;
+                            }
+                            let entry = wizard.monitor.samples.get_mut(&host).unwrap();
+                            *entry = result
+                                .and_then(|text| {
+                                    sample(&text, entry.cpu)
+                                        .ok_or("Unexpected status response".to_owned())
+                                })
+                                .unwrap_or_else(|e| Sample {
+                                    lines: vec![e],
+                                    cpu: None,
+                                });
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false)
+                    {
+                        break;
+                    }
+                    Timer::after(Duration::from_secs(3)).await;
+                    if !wizard
+                        .read_with(cx, |wizard, _| wizard.monitor.generation == generation)
+                        .unwrap_or(false)
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn monitor_view(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let running = self.monitor.running;
+        div().id("monitor-content").size_full().overflow_y_scroll().bg(cx.theme().background).text_color(cx.theme().foreground)
+            .child(column().p_6().gap_4()
+                .child(row().child(div().text_2xl().child("Live monitor")).child(div().flex_1())
+                    .child(Button::new("close").outline().label("Back to setup").on_click(cx.listener(move |wizard,_,_,cx|{
+                        wizard.monitor.stop();wizard.monitor.open=false;cx.notify();
+                    }))))
+                .child(muted(cx).child("First connect in Terminal to verify each SSH host key. Use the Mac’s SSH agent or default identity. Samples are independent and cannot establish visible HDMI sync."))
+                .child(row().child(div().flex_1().min_w_0().child(Input::new(&self.monitor.input).disabled(running)))
+                    .child(Button::new("poll").primary().label(if running{"Stop"}else{"Connect"}).on_click(cx.listener(move |wizard,_,_,cx|{
+                        if running{wizard.monitor.stop();cx.notify();}else{wizard.start_monitor(cx);}
+                    }))))
+                .when_some(self.monitor.error.clone(),|view,e|view.child(label(e)))
+                .when(!running && !self.monitor.samples.is_empty(),|view|view.child(label("Stopped · last readings")))
+                .child(row().flex_wrap().items_start().children(self.monitor.samples.iter().enumerate().map(|(i,(host,sample))|
+                    card(cx).flex_1().min_w(px(400.)).child(label(host.clone()))
+                        .when(sample.lines.is_empty(),|view|view.child(muted(cx).child("Connecting…")))
+                        .children(sample.lines.iter().map(|line|muted(cx).child(line.clone())))
+                        .child(row().child(copy(("login",i),"Copy SSH",format!("ssh player@{host}")))
+                            .child(copy(("logs",i),"Copy live logs command",format!("ssh player@{host} video-debug logs"))))
+                ))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parse_hosts_and_status() {
+        assert_eq!(hosts("10.42.0.1 video-b.local").unwrap().len(), 2);
+        for invalid in ["", "-p22", "pi;cmd", "player@pi", "$(date)"] {
+            assert!(hosts(invalid).is_none());
+        }
+        let input = "bundled\n55.1 0\n50000\n102400\n0.2 0 0\n-52.\n-\ncpu 50 0 0 50 0\n";
+        let health = r#"{"event":"health","node":"video-a","mode":"shared","leader":"video-b","absolute_frame":300,"term":2,"dropped":2,"clock_offset_ms":22.1,"rtt_ms":2.5,"sync_age_s":0.5,"deliver_ms":2,"session_id":"abcd","uptime_s":54}"#;
+        let data = sample(&format!("{input}{health}"), Some((50, 25)))
+            .unwrap()
+            .lines
+            .join(" ");
+        for s in [
+            "50%",
+            "50.0 °C",
+            "100 MiB",
+            "-52 dBm",
+            "leader video-b",
+            "frame 300",
+            "1.1s old",
+        ] {
+            assert!(data.contains(s), "{data}");
+        }
+        let failure=sample(&format!("{input}{health}\n{{\"event\":\"error\",\"error\":\"decoder failed\",\"uptime_s\":55}}"),None).unwrap().lines.join(" ");
+        assert!(failure.contains("decoder failed") && !failure.contains("frame 300"));
+    }
+}

@@ -30,6 +30,9 @@ See the [installer guide](installer/README.md) for network testing, replacing
 cards and verifying writes. The [hardware checklist](image/README.md#first-hardware-checks)
 covers first boot and recovery.
 
+For SSH access, the live monitor, log collection and temporary player builds,
+see [Developer Mode](docs/developer-mode.md).
+
 ## Build from source
 
 The local workflow uses macOS, Rust, Xcode command line tools and Docker.

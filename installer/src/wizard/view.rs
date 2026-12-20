@@ -50,15 +50,15 @@ impl Board {
     }
 }
 
-fn column() -> Div {
+pub(super) fn column() -> Div {
     div().flex().flex_col()
 }
 
-fn row() -> Div {
+pub(super) fn row() -> Div {
     div().flex().items_center().gap_3()
 }
 
-fn muted(cx: &App) -> Div {
+pub(super) fn muted(cx: &App) -> Div {
     div().text_sm().text_color(cx.theme().muted_foreground)
 }
 
@@ -70,14 +70,14 @@ fn error_color(cx: &App) -> Rgba {
     }
 }
 
-fn label(text: impl Into<gpui::SharedString>) -> Div {
+pub(super) fn label(text: impl Into<gpui::SharedString>) -> Div {
     div()
         .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .child(text.into())
 }
 
-fn card(cx: &App) -> Div {
+pub(super) fn card(cx: &App) -> Div {
     column()
         .gap_3()
         .p_4()
@@ -144,6 +144,13 @@ impl Wizard {
                             }))
                     })),
             )
+            .child(
+                Button::new("monitor")
+                    .outline()
+                    .label("Live monitor")
+                    .disabled(self.busy())
+                    .on_click(cx.listener(|wizard, _, window, cx| wizard.open_monitor(window, cx))),
+            )
     }
 
     fn players_view(&self, cx: &Context<Self>) -> Div {
@@ -190,6 +197,23 @@ impl Wizard {
                             ),
                     ),
             )
+            .child(card(cx)
+                .child(Checkbox::new("developer").label("Developer Mode").checked(self.developer)
+                    .on_click(cx.listener(|wizard, enabled, _, cx| {
+                        wizard.developer = *enabled;
+                        if *enabled && wizard.players.len() == 1 && wizard.connection == Connection::Private {
+                            wizard.connection = Connection::Wifi;
+                        }
+                        cx.notify();
+                    })))
+                .when(self.developer, |view| view
+                    .child(muted(cx).child("Enables SSH, test deployments and reboot access for the selected key on every card. Use a trusted network."))
+                    .child(self.file_row("public-key","SSH public key".into(),self.public_key.as_deref(), Picker::PublicKey,cx))
+                    .child(Checkbox::new("verbose").label("Log health every second and record frame gaps").checked(self.verbose)
+                        .on_click(cx.listener(|wizard, enabled, _, cx| {wizard.verbose = *enabled; cx.notify();})))
+                    .child(Checkbox::new("persistent").label("Keep up to 8 MiB of player logs on each SD card").checked(self.persistent)
+                        .on_click(cx.listener(|wizard, enabled, _, cx| {wizard.persistent = *enabled; cx.notify();})))
+                    .when(self.persistent,|view| view.child(muted(cx).child("Extra writes can affect playback timing and SD card wear.")))))
             .when_some(matched, |view, frames| {
                 view.child(muted(cx).child(if count == 1 {
                     format!("{frames} frames at 30 fps")
@@ -293,7 +317,7 @@ impl Wizard {
                 (Connection::Wifi, "Existing Wi-Fi"),
                 (Connection::Ethernet, "Ethernet"),
             ].map(|(connection, name)| {
-                Button::new(name).label(name)
+                Button::new(name).label(name).disabled(connection == Connection::Private && self.players.len() == 1)
                     .map(|button| if self.connection == connection { button.primary() } else { button.outline() })
                     .on_click(cx.listener(move |wizard, _, _, cx| {
                         wizard.connection = connection;
@@ -332,6 +356,7 @@ impl Wizard {
         cx: &Context<Self>,
     ) -> Div {
         let (action, empty) = match picker {
+            Picker::PublicKey => ("Choose key…", "Select a .pub file"),
             Picker::Destination => ("Choose folder…", "No folder selected"),
             _ => ("Choose image…", "No image selected"),
         };
@@ -663,7 +688,7 @@ impl Wizard {
                         })
                 }))
                 .when(
-                    self.players.len() > 1 && self.connection != Connection::Ethernet,
+                    !self.offline() && self.connection != Connection::Ethernet,
                     |view| {
                         view.child(
                             muted(cx).child(
@@ -673,7 +698,7 @@ impl Wizard {
                     },
                 );
         }
-        let network = if self.players.len() == 1 {
+        let network = if self.offline() {
             "Offline playback".into()
         } else {
             match self.connection {
@@ -699,6 +724,23 @@ impl Wizard {
             .child(
                 card(cx)
                     .child(label("Players"))
+                    .when(self.developer, |view| {
+                        view.child(label("Developer Mode · SSH enabled"))
+                            .child(muted(cx).child(format!(
+                                "{} · {} · {}",
+                                self.public_key.as_ref().unwrap().display(),
+                                if self.verbose {
+                                    "Verbose"
+                                } else {
+                                    "Standard health"
+                                },
+                                if self.persistent {
+                                    "SD + RAM"
+                                } else {
+                                    "RAM only"
+                                }
+                            )))
+                    })
                     .children(self.players.iter().map(|player| {
                         column()
                             .child(label(format!(
@@ -853,6 +895,9 @@ fn video_progress(progress: Option<FrameScanProgress>, cx: &App) -> Div {
 
 impl Render for Wizard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.monitor.open {
+            return self.monitor_view(cx);
+        }
         let body = match self.step {
             Step::Players => self.players_view(cx),
             Step::Network => self.network_view(cx),
@@ -904,7 +949,10 @@ impl Render for Wizard {
                                                 view.child(muted(cx).child(self.step.description()))
                                             }),
                                     )
-                                    .child(body),
+                                    .child(body)
+                                    .when_some(self.access(), |view, access| {
+                                        view.child(self.access_view(access, cx))
+                                    }),
                             ),
                     )
                     .child(self.footer(cx)),

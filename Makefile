@@ -88,3 +88,10 @@ clean-website:
 	python3 dev/clean.py website
 
 clean-all: clean clean-dev clean-website
+
+.PHONY: developer-build developer-deploy developer-logs developer-export
+developer-build:
+	IMAGE_EXPORT_DIR=artifacts/developer sh tools/boot-image.sh zero2w player
+
+developer-deploy developer-logs developer-export:
+	sh tools/developer.sh "$(@:developer-%=%)" $(HOSTS)

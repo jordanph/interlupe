@@ -54,6 +54,7 @@ under `/data` at runtime.
 | `private-wifi` | Installer-generated rank, player count, batch suffix, country and WPA2 key, root-owned mode `0600`. Requires the matching `hosts` file. |
 | `wpa_supplicant.conf` | Your Wi-Fi country, SSID and credentials. Set permissions to `0600` and ownership to root. |
 | `ethernet` | Empty file that selects Ethernet and runs DHCP on the first detected Ethernet interface. Use the Pi 4 Ethernet port or a supported USB adapter on the Zero 2 W. Leave all three network files absent for offline playback. |
+| `developer` | Optional [Developer Mode](../docs/developer-mode.md) settings. Requires an authorized public key. Each flag occupies one line (`ssh`, optional `verbose` and `persistent`). |
 | `authorized_keys` | Optional OpenSSH public keys, one per line. With this file present, the first boot creates a persistent host key and starts key-only SSH as `player`. |
 | `hostname` and `hosts` | Optional local hostname and additional IPv4 hosts file entries. The image uses DHCP and resolves `.local` names over mDNS on Wi-Fi and Ethernet. Use fixed DHCP leases and hosts entries if you need static addressing. |
 

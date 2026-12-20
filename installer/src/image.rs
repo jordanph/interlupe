@@ -135,8 +135,12 @@ impl Base {
         })
     }
 
+    pub fn supports_developer(&mut self) -> Result<bool> {
+        Ok(self.system_label()? == *b"vs-developer-v1\0")
+    }
+
     pub fn supports_private(&mut self) -> Result<bool> {
-        Ok(self.system_label()? == *b"vs-private-v1\0\0\0")
+        Ok(self.supports_developer()? || self.system_label()? == *b"vs-private-v1\0\0\0")
     }
 
     pub fn supports_ethernet(&mut self) -> Result<bool> {
@@ -246,11 +250,16 @@ impl Ext4 {
             .arg("-d")
             .arg(content)
             .arg(data.path()))?;
-        for file in ["wpa_supplicant.conf", "private-wifi"] {
+        for file in [
+            "wpa_supplicant.conf",
+            "private-wifi",
+            "authorized_keys",
+            "developer",
+        ] {
             if !content.join(file).exists() {
                 continue;
             }
-            // mke2fs copies uid/gid from the Mac. The Wi-Fi credential belongs to root on the Pi.
+            // mke2fs copies uid/gid from the Mac. Provisioning configuration belongs to root on the Pi.
             let mut commands = NamedTempFile::new_in(workspace)?;
             writeln!(commands, "set_inode_field /{file} uid 0")?;
             writeln!(commands, "set_inode_field /{file} gid 0")?;
@@ -265,7 +274,7 @@ impl Ext4 {
                     .filter(|line| !line.is_empty())
                     .count()
                     <= 1,
-                "could not set Wi-Fi configuration ownership"
+                "could not set configuration ownership"
             );
         }
         run(Command::new(&self.e2fsck)

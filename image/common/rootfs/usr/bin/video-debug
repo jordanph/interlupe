@@ -1,0 +1,54 @@
+#!/bin/sh
+set -eu
+[ -s /data/developer ] && [ -d /run/developer ] || exit 1
+cd /run/developer
+log=/run/video-sync/health.jsonl
+restart() {
+    pid=$(cat /run/video-sync/player.pid) || return 0
+    case "$pid" in ''|*[!0-9]*|0|1) return 1 ;; esac
+    [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = video-sync ] || return 0
+    kill "$pid"
+}
+case "${1:-}" in
+    restart) rm -f paused; restart ;;
+    pause) touch paused; restart ;;
+    restore) rm -f video-sync paused; restart ;;
+    reboot) mkdir reboot ;;
+    deploy)
+        # Stream over SSH. Only replace a working binary after a complete upload.
+        tmp=$(mktemp ./upload.XXXXXX)
+        trap 'rm -f "$tmp"' EXIT
+        cat > "$tmp"
+        actual=$(sha256sum "$tmp")
+        [ "${actual%% *}" = "$2" ] || exit 1
+        chmod 700 "$tmp"
+        "$tmp" player --help >/dev/null
+        mv -f "$tmp" video-sync
+        rm -f paused
+        restart
+        ;;
+    logs) exec tail -n 30 -F "$log" ;;
+    status)
+        if [ -e paused ]; then echo paused
+        elif [ -x video-sync ]; then echo test
+        else echo bundled; fi
+        cat /proc/uptime
+        cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo '-'
+        awk '/MemAvailable/ { print $2 }' /proc/meminfo
+        head -n 1 /proc/loadavg
+        /usr/sbin/iw dev wlan0 link 2>/dev/null | awk '/signal:/ {print $2; found=1; exit} END {if (!found) print "-"}'
+        cat /sys/class/hwmon/hwmon*/in0_lcrit_alarm 2>/dev/null | head -n 1 | awk 'NR==1 {print} END {if (!NR) print "-"}'
+        head -n 1 /proc/stat
+        tail -n 50 "$log" 2>/dev/null || :
+        ;;
+    export)
+        cd /
+        set --
+        for file in run/developer-network.log run/video-sync/health.jsonl run/developer-network.log.1 run/video-sync/health.jsonl.1 data/state/health.jsonl data/state/health.jsonl.1; do
+            if [ -f "$file" ]; then set -- "$@" "$file"; fi
+        done
+        [ "$#" -gt 0 ] || exit 1
+        exec tar cf - "$@"
+        ;;
+    *) echo 'video-debug status|logs|export|restart|pause|restore|reboot|deploy SHA256' >&2; exit 2 ;;
+esac

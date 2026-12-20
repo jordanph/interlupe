@@ -23,7 +23,11 @@ export GST_REGISTRY=/run/video-sync/gstreamer-registry.bin
 rm -f "$GST_REGISTRY"
 
 start_player() {
-    exec start-stop-daemon --start --chuid player --exec /usr/bin/video-sync -- "$@"
+    program=/usr/bin/video-sync
+    if [ -s /data/developer ] && [ -s /data/authorized_keys ]; then
+        program=/usr/libexec/video-sync-developer
+    fi
+    exec start-stop-daemon --start --chuid player --exec "$program" -- "$@"
 }
 
 if [ -s /data/private-wifi ] || [ -f /data/ethernet ] || [ ! -s /data/wpa_supplicant.conf ]; then

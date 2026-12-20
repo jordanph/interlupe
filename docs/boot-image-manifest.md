@@ -20,7 +20,9 @@ use Raspberry Pi OS and have no installer image.
 
 The MBR signature identifies the board. The installer checks the signature,
 partition layout and SHA-256 digest before use. The system label
-`vs-private-v1` identifies images supporting private Wi-Fi and Ethernet.
+`vs-developer-v1` identifies images supporting [Developer Mode](developer-mode.md),
+private Wi-Fi and Ethernet. The earlier `vs-private-v1` label supports both
+network modes without the developer helpers.
 Older `vs-ethernet` images still support Ethernet.
 
 ## Runtime dependencies

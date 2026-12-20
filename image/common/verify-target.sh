@@ -32,6 +32,7 @@ for path in \
     /usr/share/video-sync/wifi-error.ppm.gz \
     /usr/libexec/video-sync-private-wifi /usr/sbin/iw /usr/sbin/wpa_cli \
     /usr/sbin/hostapd /usr/bin/hostapd_cli \
+    /usr/libexec/video-sync-developer /usr/libexec/video-sync-ssh /usr/bin/video-debug /usr/bin/sha256sum \
     /usr/sbin/wpa_supplicant /usr/sbin/sshd /usr/bin/rsync /usr/bin/ssh-keygen \
     /sbin/ip /sbin/udhcpc /usr/sbin/avahi-daemon /usr/lib/libnss_mdns4_minimal.so.2 \
     /lib/firmware/regulatory.db /lib/firmware/regulatory.db.p7s \

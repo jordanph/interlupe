@@ -1,3 +1,4 @@
+mod monitor;
 mod view;
 mod wifi_test;
 
@@ -67,12 +68,18 @@ enum Connection {
 
 #[derive(Clone, Copy)]
 enum Picker {
+    PublicKey,
     Video(usize),
     Base(Board),
     Destination,
 }
 
 pub struct Wizard {
+    developer: bool,
+    public_key: Option<PathBuf>,
+    verbose: bool,
+    persistent: bool,
+    monitor: monitor::Monitor,
     step: Step,
     furthest: Step,
     players: Vec<PlayerDraft>,
@@ -105,6 +112,11 @@ pub struct Wizard {
 impl Wizard {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut wizard = Self {
+            developer: false,
+            public_key: None,
+            verbose: true,
+            persistent: false,
+            monitor: monitor::Monitor::new(window, cx),
             step: Step::Players,
             furthest: Step::Players,
             players: Vec::new(),
@@ -192,12 +204,19 @@ impl Wizard {
     fn remove_player(&mut self, cx: &mut Context<Self>) {
         if self.players.len() > 1 {
             self.players.pop();
+            if self.developer && self.players.len() == 1 && self.connection == Connection::Private {
+                self.connection = Connection::Wifi;
+            }
             cx.notify();
         }
     }
 
+    fn offline(&self) -> bool {
+        self.players.len() == 1 && !self.developer
+    }
+
     fn steps(&self) -> &'static [Step] {
-        match (self.players.len() == 1, self.output) {
+        match (self.offline(), self.output) {
             (true, Output::Cards) => &[Step::Players, Step::Files, Step::Review, Step::Write],
             (false, Output::Cards) => &[
                 Step::Players,
@@ -238,6 +257,9 @@ impl Wizard {
     fn validation(&self, step: Step, cx: &App) -> Option<String> {
         match step {
             Step::Players => {
+                if self.developer && self.public_key.is_none() {
+                    return Some("Choose your SSH public key for Developer Mode.".into());
+                }
                 let mut names = BTreeSet::new();
                 for player in &self.players {
                     let name = player.name.read(cx).value();
@@ -270,6 +292,9 @@ impl Wizard {
                 None
             }
             Step::Network if self.connection == Connection::Private => {
+                if self.players.len() == 1 {
+                    return Some("Choose existing Wi-Fi or Ethernet for one player.".into());
+                }
                 provision::validate_country(&self.country.read(cx).value())
                     .err()
                     .map(|error| error.to_string())
@@ -417,6 +442,10 @@ impl Wizard {
         }
         let dialog = rfd::AsyncFileDialog::new().set_parent(window);
         let dialog = match picker {
+            Picker::PublicKey => dialog
+                .set_title("Select an SSH public key")
+                .add_filter("Public key", &["pub"])
+                .set_directory(std::env::home_dir().unwrap_or_default().join(".ssh")),
             Picker::Video(id) => {
                 let Some(player) = self.players.iter().find(|player| player.id == id) else {
                     return;
@@ -446,6 +475,7 @@ impl Wizard {
                 if let Some(selected) = selected {
                     let path = selected.path().to_owned();
                     match picker {
+                        Picker::PublicKey => wizard.public_key = Some(path),
                         Picker::Video(id) => wizard.check_video(id, path, cx),
                         Picker::Base(board) => {
                             wizard.bases.insert(board, Source::Local(path));
@@ -645,7 +675,12 @@ impl Wizard {
                     }
                 })
                 .collect(),
-            network: if self.players.len() == 1 {
+            developer: self.developer.then(|| provision::Developer {
+                key: self.public_key.clone().expect("validated public key"),
+                verbose: self.verbose,
+                persistent: self.persistent,
+            }),
+            network: if self.offline() {
                 Network::Offline
             } else {
                 match self.connection {

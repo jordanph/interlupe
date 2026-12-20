@@ -527,6 +527,21 @@ fn handle(mut stream: TcpStream, member: &Mutex<Member>) -> Result<()> {
 pub(crate) struct Route(Arc<Mutex<Member>>);
 
 impl Route {
+    pub(crate) fn leader(&self) -> Option<(String, u64)> {
+        let member = self.0.lock().unwrap();
+        let now = election_time();
+        if member.failed {
+            return None;
+        }
+        if member.has_authority(now) {
+            return Some((member.node.clone(), member.vote.term));
+        }
+        member
+            .promised(now)
+            .filter(|p| p.leader && p.term == member.vote.term && p.node != member.node)
+            .map(|p| (p.node.clone(), p.term))
+    }
+
     pub(crate) fn local_session(&self) -> Option<Session> {
         let member = self.0.lock().unwrap();
         (member.config.peers.len() > 1).then(|| Session {
