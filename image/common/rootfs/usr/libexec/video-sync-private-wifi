@@ -1,0 +1,165 @@
+#!/bin/sh
+# Private WPA2 LAN. This service owns wlan0, independently of playback and quorum.
+set -eu
+umask 077
+read -r rank count group country key < /data/private-wifi
+# The data partition is writable. Never source its contents as shell code.
+printf '%s\n' "$rank $count $group $country $key" |
+    grep -Eq '^([1-9]|1[0-6]) ([2-9]|1[0-6]) [0-9a-f]{12} [A-Z]{2} [0-9a-f]{64}$'
+[ "$rank" -le "$count" ]
+prefix="vs-$group-"
+dir=/run/private-wifi
+mkdir -p "$dir"
+child=
+stop_radio() {
+    if [ -n "$child" ]; then
+        kill "$child" 2>/dev/null || :
+        wait "$child" || :
+        child=
+    fi
+}
+trap stop_radio EXIT
+trap 'exit 0' INT TERM
+
+cat > "$dir/ap.conf" <<AP
+interface=wlan0
+driver=nl80211
+ctrl_interface=$dir/ap
+country_code=$country
+ssid=$prefix$rank
+hw_mode=g
+channel=6
+wpa=2
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+wpa_psk=$key
+AP
+
+# A rank suffix distinguishes competing APs. Scan only our channel and
+# discard stale BSS entries so a departed host cannot win indefinitely.
+scan() {
+    iw dev wlan0 scan trigger freq 2437 flush || return 1
+    sleep 1
+    iw dev wlan0 scan dump > "$dir/scan" || return 1
+    awk -v prefix="$prefix" -v me="$rank" -v limit="$count" -v skip="$1" '
+        $1 == "SSID:" && NF == 2 && index($2, prefix) == 1 {
+            id = substr($2, length(prefix)+1)
+            if (id ~ /^[1-9][0-9]?$/ && id+0 <= limit && id != me && id != skip &&
+                (!best || id+0 < best)) best = id+0
+        }
+        END { print best+0 }
+    ' "$dir/scan"
+}
+
+discover() {
+    # Always look for an incumbent first, even on the highest priority card.
+    # On a cold start, leave earlier cards time to finish enabling their AP.
+    tries=$((rank * 2))
+    errors=0
+    while [ "$tries" -gt 0 ]; do
+        if candidate=$(scan "$skip"); then
+            if [ "$candidate" -ne 0 ]; then
+                host=$candidate
+                return
+            fi
+            errors=0
+            tries=$((tries - 1))
+        else
+            errors=$((errors + 1))
+            [ "$errors" -lt 5 ] || exit 1
+        fi
+        sleep 1
+    done
+    host=$rank
+}
+
+serve() {
+    hostapd "$dir/ap.conf" &
+    child=$!
+    idle=0
+    failures=0
+    while kill -0 "$child" 2>/dev/null; do
+        sleep 2
+        status=$(hostapd_cli -p "$dir/ap" -i wlan0 status) || status=
+        if ! printf '%s\n' "$status" | grep -qx 'state=ENABLED'; then
+            failures=$((failures + 1))
+            [ "$failures" -lt 6 ] || return 0
+            continue
+        fi
+        failures=0
+        # Some radios cannot scan in AP mode. An empty secondary AP
+        # periodically returns to managed mode to find competing hosts.
+        if [ "$rank" -gt 1 ] && printf '%s\n' "$status" | grep -Fqx 'num_sta[0]=0'; then
+            idle=$((idle + 1))
+            [ "$idle" -lt $((10 + rank)) ] || return 0
+        else
+            idle=0
+        fi
+    done
+}
+
+join() {
+    cat > "$dir/client.conf" <<CLIENT
+country=$country
+ctrl_interface=$dir/client
+network={
+    ssid="$prefix$host"
+    freq_list=2437
+    proto=RSN
+    key_mgmt=WPA-PSK
+    pairwise=CCMP
+    psk=$key
+}
+CLIENT
+    wpa_supplicant -i wlan0 -c "$dir/client.conf" &
+    child=$!
+    skip=$host
+    missed=0
+    connected=0
+    while kill -0 "$child" 2>/dev/null; do
+        sleep 1
+        if wpa_cli -p "$dir/client" -i wlan0 status | grep -qx 'wpa_state=COMPLETED'; then
+            skip=0
+            missed=0
+            connected=$((connected + 1))
+            # Populated partitions merge via their clients. Only move
+            # towards a smaller host rank, never towards a returning client.
+            if [ "$host" -gt 1 ] && [ "$connected" -ge $((15 + rank)) ]; then
+                connected=0
+                candidate=$(scan 0) || continue
+                if [ "$candidate" -gt 0 ] && [ "$candidate" -lt "$host" ]; then
+                    next=$candidate
+                    return 0
+                fi
+            fi
+        else
+            missed=$((missed + 1))
+            [ "$missed" -lt 10 ] || break
+        fi
+    done
+}
+
+skip=0
+next=0
+while :; do
+    ip link set wlan0 down
+    iw dev wlan0 set type managed
+    iw reg set "$country"
+    ip link set wlan0 up
+    iw dev wlan0 set power_save off || :
+    ip addr del "10.42.0.$rank/24" dev wlan0 2>/dev/null || :
+    ip addr add "10.42.0.$rank/24" dev wlan0
+    host=$next
+    next=0
+    if [ "$host" -eq 0 ]; then
+        discover
+    fi
+    skip=0
+    if [ "$host" -eq "$rank" ]; then
+        serve
+    else
+        join
+    fi
+    stop_radio
+    sleep 1
+done

@@ -51,8 +51,9 @@ under `/data` at runtime.
 | `node` | One line with the player ID, such as `player-a`. |
 | `media/loop.mp4` | The node's aligned H.264 MP4 clip. The repository's `media/player-a.mp4` fixture is 90 frames at 30 fps. |
 | `cluster.json` or `coordinator` | An elected-cluster configuration, or one line such as `192.0.2.10:9400` using your external coordinator's actual address. The cluster file takes precedence. |
+| `private-wifi` | Installer-generated rank, player count, batch suffix, country and WPA2 key, root-owned mode `0600`. Requires the matching `hosts` file. |
 | `wpa_supplicant.conf` | Your Wi-Fi country, SSID and credentials. Set permissions to `0600` and ownership to root. |
-| `ethernet` | Empty file that selects Ethernet and runs DHCP on the first detected Ethernet interface. Use the Pi 4 Ethernet port or a supported USB adapter on the Zero 2 W. Leave both network files absent for offline playback. |
+| `ethernet` | Empty file that selects Ethernet and runs DHCP on the first detected Ethernet interface. Use the Pi 4 Ethernet port or a supported USB adapter on the Zero 2 W. Leave all three network files absent for offline playback. |
 | `authorized_keys` | Optional OpenSSH public keys, one per line. With this file present, the first boot creates a persistent host key and starts key-only SSH as `player`. |
 | `hostname` and `hosts` | Optional local hostname and additional IPv4 hosts file entries. The image uses DHCP and resolves `.local` names over mDNS on Wi-Fi and Ethernet. Use fixed DHCP leases and hosts entries if you need static addressing. |
 
@@ -70,7 +71,7 @@ For a single-board test without a separate coordinator, use this
 ```
 
 For a multi-node setup, provision the same cluster map on each card and
-use a distinct `node` value. A Wi-Fi player waits for a connection and a
+use a distinct `node` value. A player configured for an existing Wi-Fi network waits for a connection and a
 LAN IPv4 address. After 15 seconds without either, HDMI shows a connection
 error and the Pi keeps retrying. Playback starts when Wi-Fi is ready, even
 if other players are still booting. A single-player cluster can start offline.
@@ -78,9 +79,39 @@ The data partition is mounted `noexec`.
 To update the player, rebuild the image and preserve the data
 partition or back it up and restore it before using a replacement card.
 
+## Private Wi-Fi
+
+Use the installer to provision one batch. Each player keeps its own
+`10.42.0.<rank>/24` address across role changes. The data mount adds the
+same peer names to `/etc/hosts` on every card. No DHCP, internet routing or
+external DNS is involved. The player binds independently of the radio and
+can start without a quorum. Wi-Fi hosting never grants a playback vote.
+
+On channel 6 each player looks for `vs-<batch>-<rank>` before hosting,
+waiting about four seconds per rank on an empty channel. A client gives
+its current host ten failed one-second status polls before rediscovery.
+When two networks meet, clients periodically look for a lower-ranked host.
+An empty secondary AP periodically stops hosting to scan in client mode.
+This allows convergence on radios that cannot scan while hosting. Keep
+players in mutual radio range. Recovery takes time and screens can drift
+during an outage. Maximum client count and timing depend on firmware and
+radio conditions. Test the intended set size on hardware.
+
+For a two-screen check, use matching timecode clips and disconnect any LAN.
+
+1. Boot both together. Check that only one batch SSID remains and the
+   displayed frame counts converge.
+2. Power off the host for at least 45 seconds. Check that the other screen
+   keeps looping without a Wi-Fi error and advertises its own SSID.
+3. Restore power. Check that the returning player joins the survivor's
+   running loop without resetting it. Repeat with the other player first.
+4. Boot the boards separately out of range, then bring them together.
+   Allow a minute for the empty secondary AP to rescan. Check both
+   the surviving SSID and visible sync over multiple loops.
+
 ## First hardware checks
 
-Use DHCP lease information to locate the node if you provisioned SSH.
+If you provisioned SSH, use the DHCP lease on an existing network or the static address on private Wi-Fi.
 
 ```sh
 ssh player@NODE_IP 'video-sync --version'
@@ -91,8 +122,9 @@ ssh player@NODE_IP 'cat /run/video-sync/health.jsonl'
 Look for the Video Sync splash followed by fullscreen video through
 several loops. Power-cycle with the card provisioned and check when
 the splash appears, whether HDMI blanks during the transition, and
-whether playback returns. For a multi-node setup, also check the HDMI
-error after sustained Wi-Fi loss, automatic recovery, and shared rejoin.
+whether playback returns. On existing Wi-Fi, check the HDMI error after sustained Wi-Fi loss,
+automatic recovery and shared rejoin. On private Wi-Fi, verify that local
+playback continues throughout the outage.
 Serial boot logs are available at 115200 baud if SSH is absent.
 See the [image analysis](../docs/boot-image-manifest.md) for the dependency
 inventory and physical measurement plan.

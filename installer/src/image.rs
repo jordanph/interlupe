@@ -135,15 +135,23 @@ impl Base {
         })
     }
 
+    pub fn supports_private(&mut self) -> Result<bool> {
+        Ok(self.system_label()? == *b"vs-private-v1\0\0\0")
+    }
+
     pub fn supports_ethernet(&mut self) -> Result<bool> {
+        Ok(self.supports_private()? || self.system_label()? == *b"vs-ethernet\0\0\0\0\0")
+    }
+
+    fn system_label(&mut self) -> Result<[u8; 16]> {
         let system_start = u32::from_le_bytes(self.mbr[470..474].try_into()?);
-        // The Buildroot system volume label identifies bases with wired provisioning.
+        // The Buildroot system volume label identifies available provisioning features.
         self.file.seek(SeekFrom::Start(
             u64::from(system_start) * SECTOR + 1024 + 120,
         ))?;
         let mut label = [0; 16];
         self.file.read_exact(&mut label)?;
-        Ok(&label == b"vs-ethernet\0\0\0\0\0")
+        Ok(label)
     }
 
     pub fn image_size(&self, data_size: u64) -> Result<u64> {
@@ -238,11 +246,14 @@ impl Ext4 {
             .arg("-d")
             .arg(content)
             .arg(data.path()))?;
-        if content.join("wpa_supplicant.conf").exists() {
+        for file in ["wpa_supplicant.conf", "private-wifi"] {
+            if !content.join(file).exists() {
+                continue;
+            }
             // mke2fs copies uid/gid from the Mac. The Wi-Fi credential belongs to root on the Pi.
             let mut commands = NamedTempFile::new_in(workspace)?;
-            writeln!(commands, "set_inode_field /wpa_supplicant.conf uid 0")?;
-            writeln!(commands, "set_inode_field /wpa_supplicant.conf gid 0")?;
+            writeln!(commands, "set_inode_field /{file} uid 0")?;
+            writeln!(commands, "set_inode_field /{file} gid 0")?;
             let response = run(Command::new(&self.debugfs)
                 .args(["-w", "-f"])
                 .arg(commands.path())

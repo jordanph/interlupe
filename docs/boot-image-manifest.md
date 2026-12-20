@@ -20,7 +20,8 @@ use Raspberry Pi OS and have no installer image.
 
 The MBR signature identifies the board. The installer checks the signature,
 partition layout and SHA-256 digest before use. The system label
-`vs-ethernet` identifies images supporting wired provisioning.
+`vs-private-v1` identifies images supporting private Wi-Fi and Ethernet.
+Older `vs-ethernet` images still support Ethernet.
 
 ## Runtime dependencies
 
@@ -38,7 +39,9 @@ partition layout and SHA-256 digest before use. The system label
   state in `/data/state/election.vote`. Health logs and the plugin registry
   live under `/run/video-sync` on tmpfs.
 - The [player startup script](../image/common/rootfs/usr/libexec/video-sync-player)
-  waits for Wi-Fi and IPv4 when configured for a multi-player Wi-Fi set.
+  starts immediately on private Wi-Fi. The [private network service](../image/common/rootfs/usr/libexec/video-sync-private-wifi)
+  uses iw, hostapd, hostapd_cli, wpa_supplicant and wpa_cli on wlan0.
+  Only existing multi-player Wi-Fi networks gate playback on association and IPv4.
   Once networking is ready, a player can start locally while waiting for
   peers. The late joiner seeks to the running timeline.
 

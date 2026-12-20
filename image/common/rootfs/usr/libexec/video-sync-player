@@ -26,7 +26,7 @@ start_player() {
     exec start-stop-daemon --start --chuid player --exec /usr/bin/video-sync -- "$@"
 }
 
-if [ -f /data/ethernet ] || [ ! -s /data/wpa_supplicant.conf ]; then
+if [ -s /data/private-wifi ] || [ -f /data/ethernet ] || [ ! -s /data/wpa_supplicant.conf ]; then
     start_player "$@"
 fi
 if [ -s /data/cluster.json ]; then

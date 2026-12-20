@@ -1,7 +1,13 @@
 #!/bin/sh
 set -eu
 
-while [ -f /data/ethernet ] || [ ! -s /data/wpa_supplicant.conf ] || [ ! -e /sys/class/net/wlan0 ]; do
+while :; do
+    if [ ! -f /data/ethernet ] && [ -e /sys/class/net/wlan0 ]; then
+        if [ -s /data/private-wifi ]; then
+            exec /usr/libexec/video-sync-private-wifi
+        elif [ -s /data/wpa_supplicant.conf ]; then
+            exec /usr/sbin/wpa_supplicant -i wlan0 -c /data/wpa_supplicant.conf
+        fi
+    fi
     sleep 2
 done
-exec /usr/sbin/wpa_supplicant -i wlan0 -c /data/wpa_supplicant.conf

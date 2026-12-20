@@ -37,5 +37,11 @@ export BR2_DL_DIR="$work/dl"
 build=(make -C "$buildroot" "O=$output" "BR2_EXTERNAL=$project/image")
 "${build[@]}" "video_sync_${board}_defconfig"
 if [[ $action != config ]]; then
+    # Existing volumes may have a stamped client-only supplicant. Buildroot
+    # does not invalidate it when the control interface is newly enabled.
+    if [[ $action == all && -x $output/target/usr/sbin/wpa_supplicant &&
+          ! -x $output/target/usr/sbin/wpa_cli ]]; then
+        "${build[@]}" wpa_supplicant-dirclean
+    fi
     "${build[@]}" "$action" "BR2_JLEVEL=${IMAGE_JOBS:-4}"
 fi

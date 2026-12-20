@@ -24,6 +24,7 @@ pub enum Network {
     Offline,
     Ethernet,
     Wifi(Wifi),
+    Private { country: String },
 }
 
 pub struct Player {
@@ -100,13 +101,18 @@ impl Clip {
     }
 }
 
+pub fn validate_country(country: &str) -> Result<()> {
+    let country = country.trim();
+    ensure!(
+        country.len() == 2 && country.bytes().all(|byte| byte.is_ascii_alphabetic()),
+        "enter a two-letter Wi-Fi country code, such as AU"
+    );
+    Ok(())
+}
+
 impl Wifi {
     pub fn validate(&self) -> Result<()> {
-        let country = self.country.trim();
-        ensure!(
-            country.len() == 2 && country.bytes().all(|byte| byte.is_ascii_alphabetic()),
-            "enter a two-letter Wi-Fi country code, such as AU"
-        );
+        validate_country(&self.country)?;
         ensure!(
             (1..=32).contains(&self.ssid.len()),
             "Wi-Fi name must be 1–32 bytes"
@@ -168,6 +174,7 @@ pub struct Batch {
     suffix: String,
     cluster: Vec<u8>,
     wifi: Option<String>,
+    private: Option<String>,
     ethernet: bool,
     ext4: Ext4,
     frames: u32,
@@ -179,6 +186,7 @@ pub struct PlannedImage {
     pub hostname: Option<String>,
     pub filename: String,
     pub bytes: u64,
+    rank: usize,
     base: image::Source,
     video: Clip,
 }
@@ -197,6 +205,23 @@ pub fn prepare(
         !offline || request.players.len() == 1,
         "choose Wi-Fi or Ethernet for multiple players"
     );
+    let private = if let Network::Private { country } = &request.network {
+        validate_country(country)?;
+        ensure!(
+            request.players.len() >= 2,
+            "private Wi-Fi requires multiple players"
+        );
+        let mut key = [0; 32];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut key)
+            .map_err(|_| anyhow::anyhow!("could not generate private Wi-Fi key"))?;
+        Some(format!(
+            "{} {}",
+            country.trim().to_ascii_uppercase(),
+            hex(&key)
+        ))
+    } else {
+        None
+    };
     let wifi = match &request.network {
         Network::Wifi(wifi) => Some(wifi.config()?),
         _ => None,
@@ -240,6 +265,11 @@ pub fn prepare(
             "rebuild the {} base image for Ethernet support",
             board.label()
         );
+        ensure!(
+            private.is_none() || base.supports_private()?,
+            "choose a newer {} base image with private Wi-Fi support",
+            board.label()
+        );
         bases.insert(board, base);
     }
 
@@ -272,6 +302,7 @@ pub fn prepare(
         let bytes = bases[&player.board]
             .image_size(Ext4::size(fs::metadata(&player.video.path)?.len())?)?;
         images.push(PlannedImage {
+            rank: images.len() + 1,
             name: player.name,
             board: player.board,
             hostname: (!offline).then(|| format!("{hostname}.local")),
@@ -285,6 +316,7 @@ pub fn prepare(
         Batch {
             images,
             cluster,
+            private,
             wifi,
             ethernet,
             ext4,
@@ -314,12 +346,33 @@ impl Batch {
         if self.ethernet {
             File::create(content.join("ethernet"))?;
         }
-        if let Some(config) = &self.wifi {
+        let credential = if let Some(private) = &self.private {
+            let mut hosts = File::create(content.join("hosts"))?;
+            for peer in &self.images {
+                writeln!(
+                    hosts,
+                    "10.42.0.{} {}-{}.local",
+                    peer.rank, peer.name, self.suffix
+                )?;
+            }
+            let config = format!(
+                "{} {} {} {private}\n",
+                player.rank,
+                self.images.len(),
+                self.suffix
+            );
+            Some(("private-wifi", config))
+        } else {
+            self.wifi
+                .clone()
+                .map(|config| ("wpa_supplicant.conf", config))
+        };
+        if let Some((file, config)) = credential {
             OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
-                .open(content.join("wpa_supplicant.conf"))?
+                .open(content.join(file))?
                 .write_all(config.as_bytes())?;
         }
         let video_size = fs::metadata(content.join("media/loop.mp4"))?.len();
@@ -337,6 +390,10 @@ impl Batch {
         ensure!(
             !self.ethernet || base.supports_ethernet()?,
             "Base no longer supports Ethernet"
+        );
+        ensure!(
+            self.private.is_none() || base.supports_private()?,
+            "Base no longer supports private Wi-Fi"
         );
         let workspace = tempfile::tempdir()?;
         let data = self.data(player, &workspace, progress)?;
@@ -463,6 +520,26 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn private_country_is_a_single_code() {
+        assert!(validate_country(" au ").is_ok());
+        for invalid in ["", "A1", "AU\nssid=x", "A", "USA"] {
+            assert!(validate_country(invalid).is_err());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires generated media, a private Wi-Fi base, ffprobe, and e2fsprogs"]
+    fn exports_private_pair() -> Result<()> {
+        verify_exports(
+            BTreeMap::from([(Board::Zero2w, fixture_base("VIDEO_SYNC_TEST_BASE")?)]),
+            &[Board::Zero2w; 2],
+            Network::Private {
+                country: "au".into(),
+            },
+        )
+    }
+
     // Uses the repository's generated media fixtures and a real Buildroot base.
     #[test]
     #[ignore = "requires generated media, an installer base, ffprobe, and e2fsprogs"]
@@ -549,6 +626,7 @@ mod tests {
                 })
             })
             .collect::<Result<_>>()?;
+        let private = matches!(network, Network::Private { .. });
         let wifi = matches!(network, Network::Wifi(_));
         let ethernet = matches!(network, Network::Ethernet);
         let result = export(
@@ -570,6 +648,7 @@ mod tests {
         );
         let debugfs = image::find_tool("debugfs", "brew install e2fsprogs")?;
         let mut configs = Vec::new();
+        let mut credentials = Vec::new();
         for (index, exported) in result.images.iter().enumerate() {
             let path = result.directory.join(&exported.filename);
             assert_eq!(fs::metadata(&path)?.len(), exported.bytes);
@@ -612,7 +691,24 @@ mod tests {
                 exported.name
             );
             let hostname = String::from_utf8(inspect_inode("cat /hostname")?)?;
-            assert_matches_network_files(&inspect_inode, wifi, ethernet)?;
+            assert_matches_network_files(&inspect_inode, wifi, ethernet, private)?;
+            if private {
+                let config = String::from_utf8(inspect_inode("cat /private-wifi")?)?;
+                let fields: Vec<_> = config.split_whitespace().collect();
+                assert_eq!(fields.len(), 5);
+                assert_eq!(fields[0].parse::<usize>()?, index + 1);
+                assert_eq!(fields[1], "2");
+                assert_eq!(fields[3], "AU");
+                assert_eq!(hex::decode(fields[4])?.len(), 32);
+                let suffix = fields[2];
+                assert_eq!(suffix.len(), 12);
+                assert_eq!(hostname.trim(), format!("{}-{suffix}", exported.name));
+                assert_eq!(
+                    String::from_utf8(inspect_inode("cat /hosts")?)?,
+                    format!("10.42.0.1 video-a-{suffix}.local\n10.42.0.2 video-b-{suffix}.local\n")
+                );
+                credentials.push(fields[1..].join(" "));
+            }
             let id = ["a", "b"][index];
             data.write_all(&inspect_inode("cat /media/loop.mp4")?)?;
             data.rewind()?;
@@ -622,7 +718,7 @@ mod tests {
             );
             let cluster: serde_json::Value =
                 serde_json::from_slice(&inspect_inode("cat /cluster.json")?)?;
-            let peer = if wifi || ethernet {
+            let peer = if wifi || ethernet || private {
                 let hostname = format!("{}.local", hostname.trim());
                 assert_eq!(exported.hostname.as_deref(), Some(hostname.as_str()));
                 format!("{hostname}:9401")
@@ -633,6 +729,7 @@ mod tests {
             assert_eq!(cluster["peers"][&exported.name], peer);
             configs.push(cluster);
         }
+        assert!(credentials.windows(2).all(|pair| pair[0] == pair[1]));
         assert!(configs.iter().all(|config| config == &configs[0]));
         assert!(result.directory.join("SHA256SUMS").is_file());
         Ok(())
@@ -642,12 +739,19 @@ mod tests {
         inspect_inode: &impl Fn(&str) -> Result<Vec<u8>>,
         wifi: bool,
         ethernet: bool,
+        private: bool,
     ) -> Result<()> {
         let files = String::from_utf8(inspect_inode("ls -p /")?)?;
         assert_eq!(files.contains("/ethernet/"), ethernet, "{files}");
         assert_eq!(files.contains("/wpa_supplicant.conf/"), wifi, "{files}");
-        if wifi {
-            let config = String::from_utf8(inspect_inode("stat /wpa_supplicant.conf")?)?;
+        assert_eq!(files.contains("/private-wifi/"), private);
+        assert_eq!(files.contains("/hosts/"), private);
+        if wifi || private {
+            let config = String::from_utf8(inspect_inode(if private {
+                "stat /private-wifi"
+            } else {
+                "stat /wpa_supplicant.conf"
+            })?)?;
             assert!(config.contains("Mode:  0600"), "{config}");
             assert!(
                 config

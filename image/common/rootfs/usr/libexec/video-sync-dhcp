@@ -9,7 +9,7 @@ while :; do
             ip link set dev "$interface" up
             exec udhcpc -f -i "$interface" -p "/run/udhcpc.$interface.pid"
         done
-    elif [ -s /data/wpa_supplicant.conf ] && [ -e /sys/class/net/wlan0 ]; then
+    elif [ ! -s /data/private-wifi ] && [ -s /data/wpa_supplicant.conf ] && [ -e /sys/class/net/wlan0 ]; then
         exec udhcpc -f -i wlan0 -p /run/udhcpc.wlan0.pid
     fi
     sleep 2

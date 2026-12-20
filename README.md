@@ -11,7 +11,8 @@ The macOS installer prepares microSD cards for **Raspberry Pi Zero 2 W** and
 ## Prepare a set of displays
 
 1. Gather one Pi, microSD card, HDMI display and power supply per player.
-   Use Ethernet or a shared 2.4 GHz Wi-Fi network for multiple players.
+   Choose **Private Wi-Fi** for router-free playback. One player hosts the
+   network automatically. You can also use existing 2.4 GHz Wi-Fi or Ethernet.
    A Zero 2 W needs a supported USB adapter for Ethernet.
 2. Export one H.264 MP4 per display at constant 30 fps, up to 1920 × 1080,
    with 8-bit 4:2:0 video and no B-frames. Start on a keyframe at timestamp

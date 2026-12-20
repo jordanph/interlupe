@@ -60,6 +60,7 @@ enum ClipCheck {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Connection {
+    Private,
     Wifi,
     Ethernet,
 }
@@ -108,7 +109,7 @@ impl Wizard {
             furthest: Step::Players,
             players: Vec::new(),
             next_id: 0,
-            connection: Connection::Wifi,
+            connection: Connection::Private,
             ssid: Self::input(window, cx, |input| input.placeholder("Wi-Fi SSID")),
             password: Self::password_input(window, cx),
             country: Self::input(window, cx, |input| {
@@ -267,6 +268,11 @@ impl Wizard {
                     }
                 }
                 None
+            }
+            Step::Network if self.connection == Connection::Private => {
+                provision::validate_country(&self.country.read(cx).value())
+                    .err()
+                    .map(|error| error.to_string())
             }
             Step::Network if self.connection == Connection::Wifi => self
                 .wifi(cx)
@@ -643,6 +649,9 @@ impl Wizard {
                 Network::Offline
             } else {
                 match self.connection {
+                    Connection::Private => Network::Private {
+                        country: self.country.read(cx).value().to_string(),
+                    },
                     Connection::Wifi => Network::Wifi(self.wifi(cx)),
                     Connection::Ethernet => Network::Ethernet,
                 }

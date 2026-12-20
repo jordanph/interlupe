@@ -366,6 +366,23 @@ mod tests {
     #[test]
     #[ignore = "requires a Zero 2 W base, generated media and installer tools"]
     fn direct_stream_matches_saved_image() -> Result<()> {
+        check_card_stream(provision::Network::Wifi(provision::Wifi {
+            country: "AU".into(),
+            ssid: "test".into(),
+            password: "test-pass".into(),
+            hidden: false,
+        }))
+    }
+
+    #[test]
+    #[ignore = "requires a private Wi-Fi base, generated media and installer tools"]
+    fn direct_private_stream_matches_saved_image() -> Result<()> {
+        check_card_stream(provision::Network::Private {
+            country: "AU".into(),
+        })
+    }
+
+    fn check_card_stream(network: provision::Network) -> Result<()> {
         use std::io::Seek;
         let board = Board::Zero2w;
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../media/player-a.mp4");
@@ -383,12 +400,7 @@ mod tests {
                     video: clip.clone(),
                 })
                 .into(),
-            network: provision::Network::Wifi(provision::Wifi {
-                country: "AU".into(),
-                ssid: "test".into(),
-                password: "test-pass".into(),
-                hidden: false,
-            }),
+            network,
         };
         let (batch, _) = provision::prepare(request, &drop)?;
         let (mut base, data) = batch.card_source(0, &drop)?;

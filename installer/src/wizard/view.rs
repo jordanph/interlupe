@@ -289,7 +289,8 @@ impl Wizard {
         card(cx)
             .child(label("Connection type"))
             .child(row().children([
-                (Connection::Wifi, "Wi-Fi"),
+                (Connection::Private, "Private Wi-Fi"),
+                (Connection::Wifi, "Existing Wi-Fi"),
                 (Connection::Ethernet, "Ethernet"),
             ].map(|(connection, name)| {
                 Button::new(name).label(name)
@@ -301,6 +302,9 @@ impl Wizard {
                     }))
             })))
             .map(|view| match self.connection {
+                Connection::Private => view
+                    .child(muted(cx).child("No router required. One player hosts a private 2.4 GHz network. The others join automatically. Enter the country code where the players will run."))
+                    .child(field("Country", &self.country).w(px(100.))),
                 Connection::Wifi => view
                     .child(muted(cx).child("Use the same 2.4 GHz WPA2 Personal network for every player."))
                     .child(row().flex_wrap()
@@ -659,7 +663,7 @@ impl Wizard {
                         })
                 }))
                 .when(
-                    self.players.len() > 1 && self.connection == Connection::Wifi,
+                    self.players.len() > 1 && self.connection != Connection::Ethernet,
                     |view| {
                         view.child(
                             muted(cx).child(
@@ -673,6 +677,10 @@ impl Wizard {
             "Offline playback".into()
         } else {
             match self.connection {
+                Connection::Private => format!(
+                    "Private Wi-Fi · {}",
+                    self.country.read(cx).value().to_ascii_uppercase()
+                ),
                 Connection::Ethernet => "Ethernet · DHCP".into(),
                 Connection::Wifi => format!(
                     "Wi-Fi · {} · {}{}",
