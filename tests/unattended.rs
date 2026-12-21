@@ -458,3 +458,62 @@ fn expired_clock_holdover_ends_old_session_and_keeps_retrying() {
     });
     assert!(lab.children[a].try_wait().unwrap().is_none());
 }
+
+#[test]
+fn pair_preserves_timeline_when_leader_then_follower_leave() {
+    let mut lab = Lab::new();
+    let sockets = [0, 1].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let [a, b] = sockets.each_ref().map(|s| s.local_addr().unwrap());
+    fs::write(
+        lab.dir.join("cluster.json"),
+        json!({"peers":{"a":a,"b":b}}).to_string(),
+    )
+    .unwrap();
+    drop(sockets);
+    let mut peer = lab.elected_player("b");
+    lab.wait(|| {
+        lab.records("b").iter().any(|r| {
+            r["absolute_frame"]
+                .as_i64()
+                .is_some_and(|frame| frame >= 30)
+        })
+    });
+    let id = lab.records("b")[0]["config"]["session_id"].clone();
+    lab.elected_player("a");
+    let playing = |lab: &Lab, node: &str, mode: &str| {
+        lab.records(node)
+            .iter()
+            .rev()
+            .find(|r| r["event"] == "frame")
+            .is_some_and(|r| r["mode"] == mode && r["session_id"] == id)
+    };
+    lab.wait(|| playing(&lab, "a", "shared") && playing(&lab, "b", "shared"));
+    assert_eq!(probe(b).unwrap()["config"]["session_id"], id);
+    let begin = lab.records("a").len() - 1;
+    for _ in 0..2 {
+        lab.stop(peer);
+        lab.wait(|| playing(&lab, "a", "local"));
+        assert_eq!(probe(a).unwrap()["unavailable"], true);
+        fs::remove_file(lab.dir.join("b.jsonl")).unwrap();
+        peer = lab.elected_player("b");
+        lab.wait(|| playing(&lab, "a", "shared") && playing(&lab, "b", "shared"));
+        assert_eq!(probe(a).unwrap()["config"]["session_id"], id);
+    }
+    let events = lab.records("a");
+    let frames: Vec<_> = events[begin..]
+        .iter()
+        .filter(|r| r["event"] == "frame")
+        .collect();
+    assert!(
+        events[begin..]
+            .iter()
+            .all(|r| r["event"] == "frame" && r["session_id"] == id)
+    );
+    for pair in frames.windows(2) {
+        assert!(
+            pair[1]["absolute_frame"].as_i64().unwrap()
+                > pair[0]["absolute_frame"].as_i64().unwrap()
+        );
+        assert!(pair[1]["oracle"].as_f64().unwrap() - pair[0]["oracle"].as_f64().unwrap() < 0.25);
+    }
+}

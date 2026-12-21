@@ -566,6 +566,19 @@ impl Route {
         true
     }
 
+    pub(crate) fn continuous_pair(&self) -> bool {
+        let member = self.0.lock().unwrap();
+        member.config.peers.len() == 2 && member.config.duration == 0.0
+    }
+
+    // Only a quorum election can publish this local copy. Keep the start
+    // in this machine's monotonic epoch, even when following a remote peer.
+    pub(crate) fn remember_playback(&self, session: &Session, offset: f64) {
+        let mut local = session.clone();
+        local.start = session.start.map(|start| start - offset);
+        self.0.lock().unwrap().local_playback = Some(local);
+    }
+
     pub(crate) fn clear_local_playback(&self) {
         self.0.lock().unwrap().local_playback = None;
     }

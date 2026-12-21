@@ -117,6 +117,9 @@ impl std::error::Error for CoordinatorAvailable {}
 struct ClockSync {
     estimate: ClockEstimate,
     last_contact: f64,
+    // Keep the decoder's original timeline across changes of leader epoch.
+    playing: Option<Session>,
+    epoch_shift: f64,
 }
 
 fn request(
@@ -155,14 +158,28 @@ fn request(
         return Err(Reacquire("coordinator session changed; reacquire required".into()).into());
     }
     let mut sync = sync.lock().unwrap();
+    let shift = if let Some(original) = &sync.playing {
+        let Some(start) = reply.config.start else {
+            return Err(CoordinatorAvailable.into());
+        };
+        let mut projected = reply.config.clone();
+        projected.start = original.start;
+        if projected != *original {
+            return Err(CoordinatorAvailable.into());
+        }
+        original.start.context("missing active start")? - start
+    } else {
+        0.0
+    };
     if !sync
         .estimate
-        .observe(before, reply.received, reply.sent, after)
+        .observe(before, reply.received + shift, reply.sent + shift, after)
     {
         // Treat a bad measurement like a missed poll. Neither holdover clock
         // should advance until a valid observation arrives.
         return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid clock sample").into());
     }
+    sync.epoch_shift = shift;
     sync.last_contact = election_time();
     Ok((reply.config, term))
 }
@@ -280,6 +297,20 @@ fn run_session(
     let measurement = backend.measurement();
     let sync = Arc::new(Mutex::new(ClockSync::default()));
     let deadline = monotonic() + args.startup_timeout;
+    // The pair's media contract is fixed. Preroll once before discovering the
+    // current term so a slow decoder doesn't invalidate a pending handshake.
+    let prepared = match coordinator {
+        Coordinator::Elected(route) if route.continuous_pair() => {
+            let local = route
+                .local_session()
+                .context("missing pair configuration")?;
+            validate(&local)?;
+            backend.prepare(&local, deadline)?;
+            Some((local.fps, local.frames))
+        }
+        _ => None,
+    };
+    let pair = prepared.is_some();
     let mut session: Option<Session> = None;
     let mut term = None;
     let (config, local_playback) = loop {
@@ -308,6 +339,11 @@ fn run_session(
                     if config.start.is_some() {
                         break (config, false);
                     }
+                } else if let Some(contract) = prepared {
+                    ensure!(
+                        contract == (config.fps, config.frames),
+                        "media timeline mismatch"
+                    );
                 } else {
                     // Validation and preroll must precede READY, even for late joins.
                     backend.prepare(&config, deadline)?;
@@ -321,7 +357,9 @@ fn run_session(
                         && let Some(mut local) = route.local_session()
                     {
                         validate(&local)?;
-                        backend.prepare(&local, monotonic() + args.startup_timeout)?;
+                        if !pair {
+                            backend.prepare(&local, monotonic() + args.startup_timeout)?;
+                        }
                         if !route.start_local_playback(&mut local) {
                             return Err(CoordinatorAvailable.into());
                         }
@@ -338,6 +376,20 @@ fn run_session(
         }
         thread::sleep(Duration::from_millis(100));
     };
+    if pair && let Coordinator::Elected(route) = coordinator {
+        let mut state = sync.lock().unwrap();
+        if local_playback {
+            // The local loop starts on the system clock, without a remote sample.
+            let now = clock.now();
+            let system = monotonic();
+            state.estimate.observe(now, system, system, now);
+        }
+        state.playing = Some(config.clone());
+        if !local_playback {
+            let offset = state.estimate.now(clock.now()).context("missing clock")? - monotonic();
+            route.remember_playback(&config, offset);
+        }
+    }
     *active_since = Some(monotonic());
     let mode = if local_playback { "local" } else { "shared" };
     output.record(
@@ -358,6 +410,8 @@ fn run_session(
             (coordinator.clone(), args.node.clone(), config.clone());
         let query = if local_playback {
             Request::new(&node, Action::Prepare, None)
+        } else if pair {
+            Request::new(&node, Action::Ready, Some(&original))
         } else {
             Request::new(&node, Action::Poll, Some(&original))
         };
@@ -367,7 +421,26 @@ fn run_session(
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
-                match request(&coordinator, term, &query, &clock, &sync) {
+                match request(
+                    &coordinator,
+                    if pair { None } else { term },
+                    &query,
+                    &clock,
+                    &sync,
+                ) {
+                    Ok((updated, current_term)) if pair => {
+                        if let Coordinator::Elected(route) = &coordinator {
+                            if route.leader().is_some_and(|(leader, epoch)| {
+                                leader == node && Some(epoch) == current_term
+                            }) {
+                                route.remember_playback(&updated, 0.0);
+                            } else if let Some(now) = sync.lock().unwrap().estimate.now(clock.now())
+                            {
+                                route.remember_playback(&original, now - monotonic());
+                            }
+                        }
+                        shared.store(true, Ordering::Relaxed);
+                    }
                     Ok((updated, _))
                         if local_playback && updated.session_id == original.session_id =>
                     {
@@ -376,7 +449,7 @@ fn run_session(
                     }
                     Ok((updated, _)) if !local_playback && updated == original => {}
                     Err(e) if retryable(&e) => {
-                        if local_playback {
+                        if local_playback && !pair {
                             shared.store(false, Ordering::Relaxed);
                         }
                     }
@@ -411,7 +484,7 @@ fn run_session(
         let mut dropped = 0u64;
         let mut first = true;
         let mut previous = -1;
-        let holdover = if term.is_some() {
+        let holdover = if pair || term.is_some() {
             args.holdover_timeout.min(cluster::HOLDOVER)
         } else {
             args.holdover_timeout
@@ -420,8 +493,8 @@ fn run_session(
             if let Some(error) = error.lock().unwrap().take() {
                 return Err(error);
             }
-            let (now, rtt, age, clock_error) = if local_playback {
-                (monotonic(), 0.0, 0.0, 0.0)
+            let (now, rtt, age, clock_error, epoch_shift) = if local_playback && !pair {
+                (monotonic(), 0.0, 0.0, 0.0, 0.0)
             } else {
                 let sync = sync.lock().unwrap();
                 let local = clock.now();
@@ -429,14 +502,22 @@ fn run_session(
                     .estimate
                     .now(local)
                     .context("clock has not synchronized")?;
-                let age = if term.is_some() {
+                let age = if pair && sync.last_contact == 0.0 {
+                    0.0
+                } else if pair || term.is_some() {
                     election_time() - sync.last_contact
                 } else {
                     local - sync.estimate.last_update
                 };
-                (now, sync.estimate.rtt, age, now - monotonic())
+                (
+                    now,
+                    sync.estimate.rtt,
+                    age,
+                    now - monotonic(),
+                    sync.epoch_shift,
+                )
             };
-            if age > holdover {
+            if !pair && age > holdover {
                 return Err(Reacquire("clock holdover expired; reacquire required".into()).into());
             }
             let target = timeline.absolute_frame(now);
@@ -452,7 +533,7 @@ fn run_session(
             let dispatch = monotonic();
             backend.deliver(target)?;
             let oracle = monotonic(); // Measurement only; never drives frame selection.
-            let mode = if shared.load(Ordering::Relaxed) {
+            let mode = if shared.load(Ordering::Relaxed) && age <= holdover {
                 "shared"
             } else {
                 "local"
@@ -487,7 +568,7 @@ fn run_session(
                         Coordinator::Static(address) => (Some(address.clone()), None),
                     };
                     output.record(&json!({"event": "health", "uptime_s":oracle,
-                        "leader":leader, "term":election_term, "clock_offset_ms":clock_error*1000.0,
+                        "leader":leader, "term":election_term, "clock_offset_ms":if mode == "local" { 0.0 } else { (clock_error-epoch_shift)*1000.0 },
                         "deliver_ms":(oracle-dispatch)*1000.0, "session_elapsed_s":oracle-started,
                         "submission_lateness_ms":(now + (oracle-dispatch) - timeline.due(target))*1000.0, "node": args.node, "mode": mode,
                         "session_id": config.session_id, "absolute_frame": target,
@@ -518,4 +599,70 @@ fn run_session(
         json!({"event": "complete", "node": args.node, "output": args.output})
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn resumed_session_maps_a_new_leaders_epoch_before_clock_filtering() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let coordinator = Coordinator::Static(listener.local_addr().unwrap().to_string());
+        let original = Session {
+            session_id: "playing".into(),
+            sequence: 1,
+            fps: 30,
+            frames: 90,
+            duration: 0.0,
+            start: Some(monotonic() - 120.0),
+        };
+        let sync = Mutex::new(ClockSync {
+            playing: Some(original.clone()),
+            ..Default::default()
+        });
+        let clock = VirtualClock::new(0.0, 0.0);
+        let server = thread::spawn(move || {
+            for changed in [false, true] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _: Request = read_message(BufReader::new(&stream)).unwrap();
+                let mut config = original.clone();
+                config.start = config.start.map(|start| start + 3600.0);
+                if changed {
+                    config.frames += 1;
+                }
+                let now = monotonic() + 3600.0;
+                write_message(
+                    &mut stream,
+                    &Reply {
+                        config,
+                        ready: vec![],
+                        received: now,
+                        sent: now,
+                    },
+                )
+                .unwrap();
+            }
+        });
+        let poll = || {
+            request(
+                &coordinator,
+                None,
+                &Request::new("a", Action::Prepare, None),
+                &clock,
+                &sync,
+            )
+        };
+        poll().unwrap();
+        let contact = {
+            let state = sync.lock().unwrap();
+            assert!((state.estimate.now(clock.now()).unwrap() - monotonic()).abs() < 0.1);
+            assert!((state.epoch_shift + 3600.0).abs() < 1e-6);
+            state.last_contact
+        };
+        assert!(poll().unwrap_err().is::<CoordinatorAvailable>());
+        assert_eq!(sync.lock().unwrap().last_contact, contact);
+        server.join().unwrap();
+    }
 }
