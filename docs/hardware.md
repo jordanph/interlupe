@@ -307,9 +307,9 @@ hardware decode-only mode retains its original output and metadata.
 
 The sink uses `sync=false` because the player already schedules submissions.
 Appsrc retains at most one pending frame and replaces old queued frames when
-the display cannot keep up. The existing decoder queue and two-frame loop tail
-remain bounded. The sink still performs its own KMS/vblank work; this is an
-initial HDMI path, not ahead-of-time presentation scheduling or genlock.
+the display cannot keep up. Appsink queues up to two frames. A background
+worker retains up to four final frames for playback while preparing the next
+loop. The sink still performs its own KMS/vblank work.
 
 Observations use `kms_frame_submission`, not `decoded_frame_delivery`.
 The `backend_complete` record includes submitted frames and the sink's

@@ -89,8 +89,10 @@ On a host with GStreamer development libraries/plugins installed:
 ./test-sync.sh local --backend gstreamer
 ```
 
-The backend measures decoded-frame delivery through a bounded appsink. It
-retains at most two tail samples while seeking/prerolling the next loop.
+The backend measures decoded-frame delivery through a bounded appsink. A
+worker queues up to four final frames and seeks to the next loop while
+playback continues. The slow-seek test holds the worker at the seek until
+playback has consumed all four frames.
 Neither decode mode nor the resulting report measures HDMI presentation.
 
 ## Network faults

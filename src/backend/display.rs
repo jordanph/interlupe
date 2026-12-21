@@ -192,6 +192,7 @@ impl PlaybackBackend for GstDisplay {
 
     fn finish(&mut self) -> Result<Option<serde_json::Value>> {
         self.check_error()?;
+        self.decode.finish()?;
         self.source.end_of_stream().context("finish KMS output")?;
         let message = self
             .pipeline
@@ -356,7 +357,7 @@ mod tests {
             "output before delivery"
         );
         // Exercise a late join, retained tail frames, prefetched frame zero, and skipped loops.
-        for absolute in [75, 87, 88, 89, 90, 91, 177, 181, 360] {
+        for absolute in [75, 85, 86, 87, 88, 89, 90, 91, 177, 181, 360] {
             display.deliver(absolute).unwrap();
             display.prepare_ahead(absolute).unwrap();
             let expected = (
@@ -370,8 +371,8 @@ mod tests {
             }
         }
         let summary = display.finish().unwrap().unwrap();
-        assert_eq!(summary["sink_rendered"], 9);
-        assert_eq!(summary["submitted"], 9);
-        assert_eq!(observed.lock().unwrap().len(), 9);
+        assert_eq!(summary["sink_rendered"], 11);
+        assert_eq!(summary["submitted"], 11);
+        assert_eq!(observed.lock().unwrap().len(), 11);
     }
 }

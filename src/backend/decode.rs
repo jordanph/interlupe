@@ -4,13 +4,29 @@ use anyhow::{Context, Result, bail, ensure};
 use gstreamer::{self as gst, prelude::*};
 use gstreamer_app::AppSink;
 use std::{
-    collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
 };
 
-/// Bounded appsink plus two retained tail frames and one next-loop sample.
-/// Delivery is to this application, never to an HDMI sink.
+// Four remaining frames give the seek five frame periods including the
+// frame just submitted. Trade two appsink slots for two more tail slots.
+const TAIL_FRAMES: i64 = 4;
+
 pub struct GstDecode {
+    stream: Stream,
+    pending: Option<Prefetch>,
+}
+
+struct Prefetch {
+    tail: mpsc::Receiver<(i64, gst::Sample)>,
+    worker: thread::JoinHandle<Result<Stream>>,
+}
+
+// Only one thread pulls from the pipeline at a time. While prefetching,
+// the playback thread reads the channel and leaves its cursor untouched.
+#[derive(Clone)]
+struct Stream {
     pipeline: gst::Pipeline,
     sink: AppSink,
     path: PathBuf,
@@ -20,7 +36,6 @@ pub struct GstDecode {
     loop_number: i64,
     next_index: i64,
     first: Option<gst::Sample>,
-    tail: BTreeMap<i64, gst::Sample>,
 }
 
 impl GstDecode {
@@ -50,7 +65,7 @@ impl GstDecode {
             _ => "",
         };
         let pipeline = gst::parse::launch(&format!(
-            "filesrc name=input ! qtdemux name=demux demux.video_0 ! {} ! {} ! {conversion}appsink name=frames sync=false max-buffers=4 drop=false enable-last-sample=false", decoder.parser(), decoder.factory()
+            "filesrc name=input ! qtdemux name=demux demux.video_0 ! {} ! {} ! {conversion}appsink name=frames sync=false max-buffers=2 drop=false enable-last-sample=false", decoder.parser(), decoder.factory()
         ))?.downcast::<gst::Pipeline>().map_err(|_| anyhow::anyhow!("expected GStreamer pipeline"))?;
         let input = pipeline.by_name("input").context("missing filesrc")?;
         input.set_property(
@@ -63,19 +78,23 @@ impl GstDecode {
             .downcast::<AppSink>()
             .map_err(|_| anyhow::anyhow!("expected appsink"))?;
         Ok(Self {
-            pipeline,
-            sink,
-            path: path.to_path_buf(),
-            decoder,
-            frame_count: 0,
-            fps: 0,
-            loop_number: 0,
-            next_index: 0,
-            first: None,
-            tail: BTreeMap::new(),
+            pending: None,
+            stream: Stream {
+                pipeline,
+                sink,
+                path: path.to_path_buf(),
+                decoder,
+                frame_count: 0,
+                fps: 0,
+                loop_number: 0,
+                next_index: 0,
+                first: None,
+            },
         })
     }
+}
 
+impl Stream {
     fn check_error(&self) -> Result<()> {
         if let Some(message) = self
             .pipeline
@@ -149,13 +168,95 @@ impl GstDecode {
         Ok(())
     }
 
+    /// Retain the selected sample's memory and video metadata for display.
+    pub(super) fn sample(&mut self, absolute: i64) -> Result<gst::Sample> {
+        self.check_error()?;
+        let (loop_number, index) = (absolute / self.frame_count, absolute % self.frame_count);
+        // Seek on late joins and after stalls. During playback, skip at least
+        // a full keyframe interval before flushing to avoid seeking backwards.
+        let fps = i64::from(self.fps);
+        if loop_number != self.loop_number {
+            self.seek_to(loop_number, if index >= fps { index } else { 0 })?;
+        } else if (self.next_index == 0 && index >= fps)
+            || index - self.next_index >= i64::from(media::MAX_KEYFRAME_INTERVAL)
+        {
+            self.seek_to(loop_number, index)?;
+        }
+        while self.next_index < index {
+            self.take_next()?;
+        }
+        self.take_next()
+    }
+}
+
+impl GstDecode {
+    fn join_prefetch(&mut self) -> Result<()> {
+        if let Some(Prefetch { tail, worker }) = self.pending.take() {
+            // Release skipped surfaces before waiting for decoder progress.
+            drop(tail);
+            self.stream = worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("loop prefetch worker panicked"))??;
+        }
+        Ok(())
+    }
+
+    pub(super) fn sample(&mut self, absolute: i64) -> Result<gst::Sample> {
+        if let Some(pending) = &self.pending {
+            while let Ok((key, sample)) = pending.tail.recv() {
+                if key == absolute {
+                    return Ok(sample);
+                }
+                // The timeline can skip frames or entire loops.
+            }
+            self.join_prefetch()?;
+        }
+        self.stream.sample(absolute)
+    }
+
+    fn prefetch(
+        &mut self,
+        absolute: i64,
+        before_seek: impl FnOnce() + Send + 'static,
+    ) -> Result<()> {
+        let count = self.stream.frame_count;
+        let current = absolute / count;
+        if self.pending.is_some()
+            || current != self.stream.loop_number
+            || count - absolute % count > TAIL_FRAMES + 1
+        {
+            return Ok(());
+        }
+        let mut stream = self.stream.clone();
+        let (send, tail) = mpsc::channel();
+        let worker = thread::Builder::new()
+            .name("loop-prefetch".into())
+            .spawn(move || {
+                while stream.next_index < count {
+                    let key = current * count + stream.next_index;
+                    let sample = stream.take_next()?;
+                    if send.send((key, sample)).is_err() {
+                        break;
+                    }
+                }
+                drop(send);
+                before_seek();
+                stream.seek_to(current + 1, 0)?;
+                Ok(stream)
+            })
+            .context("start loop prefetch")?;
+        self.pending = Some(Prefetch { tail, worker });
+        Ok(())
+    }
+
     pub(super) fn set_output_caps(&mut self, caps: &gst::Caps, downstream: gst::Pad) -> Result<()> {
         // The appsink/appsrc bridge must preserve the display's format and
         // memory-feature constraints during decoder negotiation.
-        self.sink.set_caps(Some(caps));
+        self.stream.sink.set_caps(Some(caps));
         // Stateless DMA-BUF decoders require downstream VideoMeta support.
         // Forward allocation negotiation as well as caps across the bridge.
-        self.sink
+        self.stream
+            .sink
             .static_pad("sink")
             .context("decoder sink has no pad")?
             .add_probe(gst::PadProbeType::QUERY_DOWNSTREAM, move |_, info| {
@@ -180,51 +281,33 @@ impl GstDecode {
     }
 
     pub(super) fn prepared_sample(&self) -> Result<&gst::Sample> {
-        self.first.as_ref().context("decoder has not prerolled")
+        self.stream
+            .first
+            .as_ref()
+            .context("decoder has not prerolled")
     }
 
-    /// Retain the selected sample's memory and video metadata for display.
-    pub(super) fn sample(&mut self, absolute: i64) -> Result<gst::Sample> {
-        self.check_error()?;
-        self.tail.retain(|&key, _| key >= absolute);
-        if let Some(sample) = self.tail.remove(&absolute) {
-            return Ok(sample);
-        }
-        let (loop_number, index) = (absolute / self.frame_count, absolute % self.frame_count);
-        // Seek on late joins and after stalls. During playback, skip at least
-        // a full keyframe interval before flushing to avoid seeking backwards.
-        let fps = i64::from(self.fps);
-        if loop_number != self.loop_number {
-            self.seek_to(loop_number, if index >= fps { index } else { 0 })?;
-        } else if (self.next_index == 0 && index >= fps)
-            || index - self.next_index >= i64::from(media::MAX_KEYFRAME_INTERVAL)
-        {
-            self.seek_to(loop_number, index)?;
-        }
-        while self.next_index < index {
-            self.take_next()?;
-        }
-        self.take_next()
-    }
     pub(super) fn validate_media(&self, session: &Session, deadline: f64) -> Result<media::Media> {
-        let metadata = media::read_stream(&self.path, deadline, session.frames)?;
-        metadata.check_decoder(self.decoder)?;
+        let metadata = media::read_stream(&self.stream.path, deadline, session.frames)?;
+        metadata.check_decoder(self.stream.decoder)?;
         metadata.matches(session)?;
         Ok(metadata)
     }
 
     pub(super) fn preroll(&mut self, metadata: &media::Media, deadline: f64) -> Result<()> {
-        self.frame_count = i64::from(metadata.frames);
-        self.fps = metadata.fps;
+        self.stream.frame_count = i64::from(metadata.frames);
+        self.stream.fps = metadata.fps;
         ensure!(
             monotonic() < deadline,
             "startup timeout before decoder preroll"
         );
-        self.pipeline
+        self.stream
+            .pipeline
             .set_state(gst::State::Playing)
             .context("start decoder")?;
-        self.first = Some(self.pull(deadline - monotonic())?);
-        self.validate_pts(self.first.as_ref().unwrap(), 0)?;
+        self.stream.first = Some(self.stream.pull(deadline - monotonic())?);
+        self.stream
+            .validate_pts(self.stream.first.as_ref().unwrap(), 0)?;
         ensure!(
             monotonic() < deadline,
             "startup timeout during decoder preroll"
@@ -246,31 +329,63 @@ impl PlaybackBackend for GstDecode {
         Ok(())
     }
     fn prepare_ahead(&mut self, absolute: i64) -> Result<()> {
-        let (loop_number, index) = (absolute / self.frame_count, absolute % self.frame_count);
-        if self.frame_count >= 3 && index >= self.frame_count - 3 && self.loop_number == loop_number
-        {
-            while self.next_index < self.frame_count {
-                let key = loop_number * self.frame_count + self.next_index;
-                let sample = self.take_next()?;
-                self.tail.insert(key, sample);
-            }
-            self.seek_to(loop_number + 1, 0)?;
-        }
-        Ok(())
+        self.prefetch(absolute, || {})
+    }
+    fn finish(&mut self) -> Result<Option<serde_json::Value>> {
+        self.join_prefetch()?;
+        Ok(None)
     }
 }
 
 impl Drop for GstDecode {
     fn drop(&mut self) {
-        let _ = self.pipeline.set_state(gst::State::Null);
-        self.first = None;
-        self.tail.clear();
+        let _ = self.join_prefetch();
+        let _ = self.stream.pipeline.set_state(gst::State::Null);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires generated media, ffprobe and native GStreamer decoder plugins"]
+    fn tail_is_delivered_while_loop_seek_is_blocked() {
+        use std::time::Duration;
+
+        let session = Session {
+            session_id: "slow-seek".into(),
+            sequence: 1,
+            fps: 30,
+            frames: 90,
+            duration: 0.0,
+            start: None,
+        };
+        let mut decode =
+            GstDecode::new(Path::new("media/player-a.mp4"), Decoder::Software).unwrap();
+        decode.prepare(&session, monotonic() + 30.0).unwrap();
+        decode.deliver(84).unwrap();
+        decode.prepare_ahead(84).unwrap();
+        assert!(decode.pending.is_none());
+        decode.deliver(85).unwrap();
+        let (release, blocked) = mpsc::channel();
+        decode
+            .prefetch(85, move || {
+                blocked
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("playback waited for the seek");
+            })
+            .unwrap();
+        for frame in 86..90 {
+            let sample = decode.sample(frame).unwrap();
+            decode.stream.validate_pts(&sample, frame).unwrap();
+            decode.prepare_ahead(frame).unwrap();
+        }
+        release.send(()).unwrap();
+        let first = decode.sample(90).unwrap();
+        decode.stream.validate_pts(&first, 0).unwrap();
+        assert!(decode.pending.is_none());
+    }
 
     #[test]
     #[ignore = "requires generated media, ffprobe and native GStreamer decoder plugins"]
@@ -302,7 +417,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(segment.start(), Some(gst::ClockTime::from_seconds(2)));
                 assert_eq!(
-                    GstDecode::sample_pts(&sample).unwrap(),
+                    Stream::sample_pts(&sample).unwrap(),
                     gst::ClockTime::from_mseconds(2500)
                 );
             }

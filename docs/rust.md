@@ -239,10 +239,16 @@ checked against the expected frame index during playback. If the decoder falls
 and decodes forward to the requested frame.
 
 The [appsink](https://gstreamer.freedesktop.org/documentation/app/appsink.html)
-queue holds at most four samples. Near each loop boundary, the backend retains
-at most two tail samples, then seeks and prepares the next loop's first frame.
-Cleanup returns the pipeline to NULL on success or failure. These bounds exclude
-the decoder's internal buffers; Pi memory/throughput still need hardware testing.
+queue holds at most two samples. After submitting the fifth-last frame, the
+player starts a worker that passes the remaining four frames to playback as
+they decode, then seeks and prepares frame zero on the same pipeline. Playback
+discards skipped frames and waits for the worker only when it runs out of
+queued frames. At 30 fps this gives about 167 ms for the remaining decode and
+seek combined. A late join or skipped frames can shorten that window.
+
+Cleanup joins the worker and returns the pipeline to NULL. The queue limits
+exclude the decoder's internal buffers. Pi memory use and visible HDMI timing
+still need hardware testing.
 
 The checked-in `Cargo.lock` fixes application dependencies. Standard build/run
 commands follow the [Cargo guide](https://doc.rust-lang.org/cargo/guide/creating-a-new-project.html).
