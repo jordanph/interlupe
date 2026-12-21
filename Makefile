@@ -95,3 +95,15 @@ developer-build:
 
 developer-deploy developer-logs developer-export:
 	sh tools/developer.sh "$(@:developer-%=%)" $(HOSTS)
+
+.PHONY: capture-list capture-snapshot capture-record hardware-qa
+target/hdmi-capture: dev/hardware/capture.swift dev/hardware/capture.plist
+	mkdir -p target
+	swiftc -O -module-cache-path target/swift-cache $< -o $@ \
+		-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker dev/hardware/capture.plist
+
+capture-list: target/hdmi-capture
+	./target/hdmi-capture list
+
+capture-snapshot capture-record hardware-qa: target/hdmi-capture
+	python3 dev/hardware/hdmi.py $@ --duration "$(or $(DURATION),10)"

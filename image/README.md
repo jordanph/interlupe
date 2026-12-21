@@ -112,6 +112,10 @@ For a two-screen check, use matching timecode clips and disconnect any LAN.
 
 ## First hardware checks
 
+With two RØDE adapters connected to a Mac, run
+[`make hardware-qa`](../docs/hardware.md#dual-hdmi-capture-on-macos)
+during moving playback, or `make capture-record DURATION=90` before a reboot.
+
 If you provisioned SSH, use the DHCP lease on an existing network or the static address on private Wi-Fi.
 
 ```sh

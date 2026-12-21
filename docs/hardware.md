@@ -224,6 +224,52 @@ player log in their final `probe_complete` record. The monitor changes neither
 the release selection nor the playback binary. HDMI submission, scanout and
 physical screen skew remain separate measurements.
 
+## Dual HDMI capture on macOS
+
+Leave both running players connected by HDMI to two RØDE HDMI to USB-C
+adapters on the Mac. Install the Xcode command line tools and Python 3,
+then allow camera access for the invoking app when prompted. No audio,
+SSH, player restart or Pi-side changes are required.
+
+```sh
+make capture-list
+make capture-snapshot
+make hardware-qa                 # 10 seconds of moving playback
+make hardware-qa DURATION=60
+make capture-record DURATION=90  # observe a reboot or expected interruption
+```
+
+Capture requires exactly two matching video devices. A and B are sorted by
+macOS device ID. Keep the USB ports fixed and check the mapping after
+recabling. These letters do not establish which Pi is player-a or player-b.
+For a boot test, start recording first and wait at least two seconds after
+the capture message before power cycling. Run QA once playback has resumed.
+The existing hardware-pair and hardware-recovery targets exercise decode
+without HDMI. Use hardware-display separately for a single Pi OS KMS run.
+
+Each run prints its directory under `artifacts/pi-runs/hdmi-*`. Read
+`report.json` for per-input results. Each input saves a midpoint JPEG,
+device ID, drop count, frame CSV and (except snapshots) silent H.264 MP4.
+Budget about 120 MB/minute combined. Recordings accept 1–3600 seconds.
+The shared window begins at `start.txt` in Mac host-clock seconds.
+Each movie starts at its own first sample. Use CSV presentation timestamps
+for comparisons and check for gaps before drawing timing conclusions.
+
+Only hardware-qa treats quality warnings as failures. All modes propagate
+capture errors. QA expects moving, lit material at 1080p60 and flags:
+
+- rates outside 57–63 fps, invalid timestamps, gaps over 100 ms,
+  reported capture drops or skipped encoder frames
+- at least one second of mean video-range luma at or below 20
+- two seconds (or the entire shorter run) with fewer than five of 2,304
+  sampled pixels changing by more than eight luma levels per frame
+
+Static titles, fades or dark shots can trigger these heuristics. Inspect
+the evidence before attributing a failure to a Pi. Passing checks show
+both feeds are active. They do not establish correct content, display
+compatibility or frame sync. Calibrate relative capture latency with a
+split source and use identifiable frame numbers for skew measurements.
+
 ## Rust HDMI output
 
 `make hardware-display` runs one Rust coordinator and KMS player for 30 seconds
