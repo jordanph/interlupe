@@ -14,7 +14,7 @@ impl Wizard {
         let answer = window.prompt(
             PromptLevel::Info,
             &format!("Test Wi-Fi for “{}”?", wifi.ssid),
-            Some("Only test if you’re nearby. If your Mac finds this 2.4 GHz WPA2 network, it will disconnect from Wi-Fi and try to join with the password you entered. You may need to reconnect to your previous network manually."),
+            Some("Only test if you’re nearby. macOS requires Location Services to show network names. If this network is available, your Mac will disconnect from Wi-Fi and try the password. You may need to reconnect manually."),
             &["Skip Test", "Test Wi-Fi", "Cancel"],
             cx,
         );
@@ -33,7 +33,10 @@ impl Wizard {
                 {
                     return;
                 }
-                let result = cx.background_spawn(async move { join(&wifi) }).await;
+                let result = match request_wifi_access().await {
+                    Ok(()) => cx.background_spawn(async move { join(&wifi) }).await,
+                    Err(message) => Err(message),
+                };
                 if let Err(message) = result {
                     let _ = wizard.update(cx, |wizard, cx| {
                         wizard.dialog_open = false;
@@ -69,6 +72,28 @@ impl Wizard {
         })
         .detach();
     }
+}
+
+async fn request_wifi_access() -> Result<(), &'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn wifi_permission(request: bool) -> i32;
+        }
+        // Stay on GPUI's foreground executor while the system prompt is open.
+        // Bound the wait in case macOS never presents the prompt.
+        for attempt in 0..240 {
+            // SAFETY: Only called on the main thread by the window task.
+            let status = unsafe { wifi_permission(attempt == 0) };
+            if status != 7 {
+                return join_result(status);
+            }
+            gpui::Timer::after(std::time::Duration::from_millis(250)).await;
+        }
+        join_result(7)
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err("Wi-Fi testing requires macOS.")
 }
 
 #[cfg(target_os = "macos")]
@@ -110,6 +135,12 @@ fn join_result(status: i32) -> Result<(), &'static str> {
         4 => {
             Err("This network was found, but no 2.4 GHz WPA2 Personal access point was available.")
         }
+        6 => Err(
+            "macOS hid the network names. Allow the installer in System Settings → Privacy & Security → Location Services.",
+        ),
+        7 => Err(
+            "Location permission is still pending. Respond to the macOS prompt before retrying.",
+        ),
         _ => Err("Your Mac couldn’t join. Check the password and signal strength."),
     }
 }
@@ -117,7 +148,7 @@ fn join_result(status: i32) -> Result<(), &'static str> {
 #[test]
 fn only_confirmed_association_passes() {
     assert_eq!(join_result(0), Ok(()));
-    for code in [1, 2, 3, 4, 5, -1] {
+    for code in [1, 2, 3, 4, 5, 6, 7, -1] {
         assert!(join_result(code).is_err());
     }
 }

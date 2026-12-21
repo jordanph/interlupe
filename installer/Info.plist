@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Video Sync Installer</string>
+    <key>CFBundleDisplayName</key><string>Video Sync Installer</string>
+    <key>CFBundleIdentifier</key><string>com.videosync.sd-installer</string>
+    <key>CFBundleExecutable</key><string>video-sync-installer</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>0.1.0</string>
+    <key>CFBundleIconFile</key><string>Installer.icns</string>
+    <key>NSLocationUsageDescription</key><string>Allow the optional Wi-Fi test to read nearby network names. The installer does not request your coordinates.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>Allow the optional Wi-Fi test to read nearby network names. The installer does not request your coordinates.</string>
+    <key>NSRemovableVolumesUsageDescription</key><string>Write and verify the selected player image on your SD card.</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>

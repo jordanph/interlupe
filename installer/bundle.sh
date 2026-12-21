@@ -69,24 +69,10 @@ for tool in ffprobe mke2fs debugfs e2fsck; do
     codesign --force --sign - "$bundle/Contents/MacOS/$tool"
 done
 
-cat > "$bundle/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleName</key><string>$name</string>
-    <key>CFBundleDisplayName</key><string>$name</string>
-    <key>CFBundleIdentifier</key><string>com.videosync.sd-installer</string>
-    <key>CFBundleExecutable</key><string>video-sync-installer</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>$version</string>
-    <key>CFBundleVersion</key><string>$version</string>
-    <key>CFBundleIconFile</key><string>Installer.icns</string>
-    <key>NSRemovableVolumesUsageDescription</key><string>Write and verify the selected player image on your SD card.</string>
-    <key>NSHighResolutionCapable</key><true/>
-</dict>
-</plist>
-PLIST
+cp Info.plist "$bundle/Contents/Info.plist"
+for key in CFBundleShortVersionString CFBundleVersion; do
+    plutil -replace "$key" -string "$version" "$bundle/Contents/Info.plist"
+done
 
 for size in 16 32 128 256 512; do
     double=$((size * 2))
