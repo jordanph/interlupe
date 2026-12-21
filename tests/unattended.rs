@@ -232,7 +232,21 @@ fn second_player_joins_the_first_players_running_loop() {
         gap < 0.25
     }));
 
+    // Both peers were already rendering independently. Changing the session
+    // must not rebuild the joining decoder or interrupt its dispatch loop.
+    let joining = lab.records("a");
+    assert_eq!(
+        joining.iter().filter(|r| r["event"] == "prepared").count(),
+        1
+    );
+    let local = joining
+        .iter()
+        .rev()
+        .find(|r| r["event"] == "frame" && r["mode"] == "local")
+        .unwrap();
     let joined = &shared_frames("a")[0];
+    assert_ne!(local["session_id"], joined["session_id"]);
+    assert!(joined["oracle"].as_f64().unwrap() - local["oracle"].as_f64().unwrap() < 0.25);
     assert_eq!(joined["session_id"], original["session_id"]);
     assert!(joined["absolute_frame"].as_i64().unwrap() >= 90);
     let scheduled =

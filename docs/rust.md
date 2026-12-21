@@ -122,10 +122,8 @@ video-sync player --node player-a --cluster cluster.json \
   refresh READY every 100 ms. Expiry cannot reset a scheduled start.
 - In a multi-player configuration, a player with no reachable coordinator
   loops its clip locally using the configured frame rate and frame count.
-  Local playback has no shared clock or READY barrier. If the elected
-  coordinator publishes a different session, the player reopens its playback
-  backend and joins that session. Logs label these periods with `"mode": "local"` or
-  `"mode": "shared"`.
+  Local playback has no shared clock or READY barrier. Logs label these
+  periods with `"mode": "local"` or `"mode": "shared"`.
 - In an indefinite two-player cluster, each player prerolls once before the
   handshake and keeps its running timeline in local monotonic time. When
   valid updates stop for one second (or a shorter configured holdover), the
@@ -135,7 +133,17 @@ video-sync player --node player-a --cluster cluster.json \
   Peers translate timestamps using the difference between the two starts
   before updating the clock estimate. A new term with the same session
   therefore requires no decoder restart. Local clocks can drift while apart.
-- For other elected configurations, a replacement can share its local loop if it has
+- If both players in an indefinite pair started independently, the joiner
+  keeps rendering its local loop through PREPARE and READY. Once READY
+  confirms a running session with matching media timing and a valid clock
+  sample, it adopts the leader's session and clock together. It reuses the
+  decoder and display, seeking if needed. The absolute frame in health logs
+  follows the elected session and may move backwards at this transition.
+  Display timestamps remain monotonic by mapping the target to the same
+  clip position in the current or next decoder loop. A seek can still skip
+  frames while the decoder catches up.
+- Other elected configurations reopen the playback backend to join a
+  different session. A replacement can share its local loop if it has
   already fallen back to local playback. Otherwise it creates a fresh session
   with a new READY barrier and start time. Players following the departed
   coordinator may see a playback gap. They fall back to local looping after at

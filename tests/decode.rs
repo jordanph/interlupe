@@ -149,7 +149,13 @@ fn failed_preparation_never_announces_ready() {
             .unwrap();
         assert!(!result.status.success());
         assert!(String::from_utf8_lossy(&result.stderr).contains(error));
-        assert!(!path.exists());
+        // The player records failed preparation even in one-shot mode.
+        let log = std::fs::read_to_string(&path).unwrap();
+        let failure: serde_json::Value = serde_json::from_str(&log).unwrap();
+        assert_eq!(failure["event"], "error");
+        assert_eq!(failure["phase"], "preparation");
+        assert!(failure["error"].as_str().unwrap().contains(error));
+        std::fs::remove_file(path).unwrap();
         let mut stream = TcpStream::connect(address).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(2)))
