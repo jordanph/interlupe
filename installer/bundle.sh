@@ -21,6 +21,8 @@ bundle="$staging/$name.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$staging/Installer.iconset"
 cp target/release/video-sync-installer "$bundle/Contents/MacOS/"
 
+cp resources/bunny-diagnostic-120s.mp4 resources/Big-Buck-Bunny.txt "$bundle/Contents/Resources/"
+
 verify_archive() {
     printf '%s  %s\n' "$1" "$2" | shasum -a 256 --check --status
 }

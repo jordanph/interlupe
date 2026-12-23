@@ -149,7 +149,7 @@ impl Wizard {
         let frames = self
             .players
             .iter()
-            .filter_map(|player| match &player.video {
+            .filter_map(|player| match self.selected_video(player) {
                 Some(Video {
                     check: ClipCheck::Ready(clip),
                     ..
@@ -191,14 +191,10 @@ impl Wizard {
             .child(card(cx)
                 .child(Checkbox::new("developer").label("Developer Mode").checked(self.developer)
                     .on_click(cx.listener(|wizard, enabled, _, cx| {
-                        wizard.developer = *enabled;
-                        if *enabled && wizard.players.len() == 1 && wizard.connection == Connection::Private {
-                            wizard.connection = Connection::Wifi;
-                        }
-                        cx.notify();
+                        wizard.set_developer(*enabled, cx);
                     })))
                 .when(self.developer, |view| view
-                    .child(muted(cx).child("Enables SSH, test deployments and reboot access for the selected key on every card. Use a trusted network."))
+                    .child(muted(cx).child("Empty players use the two-minute Big Buck Bunny test clip. Enables SSH, test deployments and reboot access for the selected key on every card. Use a trusted network."))
                     .child(self.file_row("public-key","SSH public key".into(),self.public_key.as_deref(), Picker::PublicKey,cx))
                     .child(Checkbox::new("verbose").label("Log health every second and record frame gaps").checked(self.verbose)
                         .on_click(cx.listener(|wizard, enabled, _, cx| {wizard.verbose = *enabled; cx.notify();})))
@@ -227,7 +223,7 @@ impl Wizard {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let id = player.id;
-        let (video, details) = match &player.video {
+        let (video, details) = match self.selected_video(player) {
             Some(Video { path, check }) => {
                 let details = match check {
                     ClipCheck::Checking(progress) => video_progress(*progress, cx),
@@ -526,7 +522,9 @@ impl Wizard {
                     }
                 })
                 .disabled(self.busy())
-                .on_click(cx.listener(move |wizard, _, _, cx| wizard.scan_cards(n, cx)))
+                .on_click(
+                    cx.listener(move |wizard, _, window, cx| wizard.scan_cards(n, window, cx)),
+                )
         });
         let selection = card(cx)
             .child(
@@ -561,9 +559,9 @@ impl Wizard {
                         Button::new("next-card")
                             .primary()
                             .label(format!("Choose card for {}", batch.images[n].name))
-                            .on_click(
-                                cx.listener(move |wizard, _, _, cx| wizard.scan_cards(n, cx)),
-                            ),
+                            .on_click(cx.listener(move |wizard, _, window, cx| {
+                                wizard.scan_cards(n, window, cx)
+                            })),
                     )
                 });
             body = body.child(success);
@@ -576,7 +574,9 @@ impl Wizard {
                 "Refresh"
             })
             .disabled(self.busy())
-            .on_click(cx.listener(move |wizard, _, _, cx| wizard.scan_cards(index, cx)));
+            .on_click(
+                cx.listener(move |wizard, _, window, cx| wizard.scan_cards(index, window, cx)),
+            );
         let mut destination = card(cx).child(
             row()
                 .child(
@@ -713,7 +713,7 @@ impl Wizard {
                                 player.name.read(cx).value(),
                                 player.board.label()
                             )))
-                            .when_some(player.video.as_ref(), |view, video| {
+                            .when_some(self.selected_video(player), |view, video| {
                                 let details = match &video.check {
                                     ClipCheck::Ready(clip) => format!(
                                         "{} · {}",

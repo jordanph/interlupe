@@ -35,7 +35,7 @@ PATH="$(brew --prefix e2fsprogs)/sbin:$PATH" \
 ## Prepare a set of cards
 
 1. In **Players**, add 1–16 players. Give each player a name and an H.264 MP4. Clips may show different content. Each must use 8-bit 4:2:0 video, fit within 1920 × 1080, start at timestamp zero on a keyframe, and use a constant 23.976, 24, 25, 29.97 or 30 fps with B-frames disabled. Keep keyframes at most two seconds apart (47, 48, 50, 59 or 60 frames respectively). All clips must have the same rate and frame count. Older player images support only 30 fps.
-2. [Developer Mode](../docs/developer-mode.md) enables SSH and the live monitor with existing Wi-Fi or Ethernet for a single player. Otherwise a single player skips **Network** and loops its video offline. For multiple players, **Private Wi-Fi** is the default. Enter the two-letter country code for the installation. The app generates a new WPA2 key for the batch. Use a current base image for every board. Keep the images private and write all cards from the same batch.
+2. [Developer Mode](../docs/developer-mode.md) enables SSH and the live monitor with existing Wi-Fi or Ethernet for a single player. Empty players default to the bundled [two-minute Big Buck Bunny diagnostic](resources/Big-Buck-Bunny.txt) while Developer Mode is on. Choose another video to override it per player. With Developer Mode off, a single player skips **Network** and loops its video offline. For multiple players, **Private Wi-Fi** is the default. Enter the two-letter country code for the installation. The app generates a new WPA2 key for the batch. Use a current base image for every board. Keep the images private and write all cards from the same batch.
 
    With private Wi-Fi, the first player in the list has the shortest wait before hosting. Any player can host if started alone. No router, internet connection or Mac is needed during playback. Players continue looping locally through network loss and rejoin when a quorum can communicate. See [hardware checks](../image/README.md#private-wi-fi).
 
@@ -53,6 +53,12 @@ PATH="$(brew --prefix e2fsprogs)/sbin:$PATH" \
 3. Remove the ejected card and label it with its player name. Insert a fresh card for the next player. Keep the wizard open on this step until the whole set is finished. You can write another copy for any player in the current set.
 
 This mode saves no complete `.img` files. Allow temporary space on the Mac for one copied video and its ext4 data partition at a time. The partition size is the video size plus 5% and 64 MiB, rounded up to a whole MiB. The installer removes the temporary files after each operation.
+
+### If macOS denies disk access
+
+Administrator approval and Full Disk Access are separate. If macOS denies direct card access, the installer offers **Open Settings** and reveals the running app in Finder. In **System Settings → Privacy & Security → Full Disk Access**, enable **Video Sync Installer**. Use **+** to add the app if needed. This permission covers files across the Mac. You can revoke it after writing, or choose **Save image files** instead.
+
+If macOS asks you to reopen the app, start a new set and rewrite any previously completed networked cards so they share the same addresses. Otherwise select **Refresh**, recheck the card, and confirm the write again. The installer never resumes a write automatically. If the problem persists, include the full error from the bottom of the window when reporting it. The message identifies the disk, the failed operation and the system error when available.
 
 ### Save image files
 

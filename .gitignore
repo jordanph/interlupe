@@ -48,3 +48,6 @@ wpa_supplicant*.conf
 *.vfat
 video-sync-????????????/
 .video-sync-*/
+
+# Redistributable installer diagnostic with attribution in the same directory.
+!/installer/resources/bunny-diagnostic-120s.mp4

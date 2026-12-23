@@ -3,12 +3,12 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     ffi::{CString, c_char},
-    fs::File,
+    fs::{File, OpenOptions},
     io::{Read, Seek, Write},
     os::unix::{
-        fs::{FileTypeExt, MetadataExt},
+        fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
         io::{AsRawFd, FromRawFd},
-        net::UnixListener,
+        net::{UnixListener, UnixStream},
     },
     process::Command,
 };
@@ -17,7 +17,7 @@ use crate::provision::Batch;
 
 unsafe extern "C" {
     fn media_id(name: *const c_char) -> u64;
-    fn send_disk(name: *const c_char, expected: u64, path: *const c_char) -> i32;
+    fn pass_fd(sock: i32, fd: i32) -> i32;
     fn receive_disk(sock: i32) -> i32;
     fn flush_disk(fd: i32) -> i32;
 }
@@ -88,14 +88,23 @@ fn candidate(disk: &str, info: &Value, id: u64) -> Option<Card> {
 }
 
 fn diskutil(args: &[&str]) -> Result<Vec<u8>> {
-    let out = Command::new("/usr/sbin/diskutil").args(args).output()?;
-    ensure!(
-        out.status.success(),
-        "diskutil {} failed. {} {}",
-        args[0],
-        String::from_utf8_lossy(&out.stderr),
-        String::from_utf8_lossy(&out.stdout)
-    );
+    let out = Command::new("/usr/sbin/diskutil")
+        .args(args)
+        .output()
+        .context("Launch diskutil")?;
+    if !out.status.success() {
+        let message = format!(
+            "diskutil {} failed ({}). {} {}",
+            args.join(" "),
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim(),
+            String::from_utf8_lossy(&out.stdout).trim()
+        );
+        if message.contains("Operation not permitted") || message.contains("Permission denied") {
+            return Err(DiskAccessDenied(message).into());
+        }
+        anyhow::bail!(message);
+    }
     Ok(out.stdout)
 }
 
@@ -106,11 +115,18 @@ fn metadata(args: &[&str]) -> Result<Value> {
         .args(["-convert", "json", "-o", "-", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("Start plutil to read disk information")?;
     convert.stdin.take().unwrap().write_all(&plist)?;
     let out = convert.wait_with_output()?;
-    ensure!(out.status.success(), "Cannot read disk information.");
-    Ok(serde_json::from_slice(&out.stdout)?)
+    ensure!(
+        out.status.success(),
+        "Cannot decode diskutil {} output. {}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).context("Parse disk information from plutil")
 }
 
 pub fn cards() -> Result<Vec<Card>> {
@@ -133,63 +149,206 @@ pub fn cards() -> Result<Vec<Card>> {
     Ok(cards)
 }
 
+// Only a denial at the raw device boundary should trigger the privacy prompt.
+// Permission errors on the source video or the local socket have other remedies.
+#[derive(Debug)]
+pub struct DiskAccessDenied(String);
+
+impl std::fmt::Display for DiskAccessDenied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for DiskAccessDenied {}
+
+fn device_error(error: std::io::Error) -> anyhow::Error {
+    match error.raw_os_error() {
+        Some(libc::EPERM | libc::EACCES) => anyhow::Error::new(error).context(DiskAccessDenied(
+            "macOS denied direct disk access. Check Privacy & Security → Full Disk Access".into(),
+        )),
+        Some(libc::EBUSY) => anyhow::Error::new(error)
+            .context("The disk is busy. Close other apps using it and retry"),
+        Some(libc::EROFS) => {
+            anyhow::Error::new(error).context("The disk is read-only. Check the adapter lock")
+        }
+        Some(libc::ENXIO | libc::ENODEV) => anyhow::Error::new(error)
+            .context("The reader or card disconnected. Reinsert it and refresh"),
+        _ => error.into(),
+    }
+}
+
+fn send_card(disk: &str, id: u64, path: &std::ffi::OsStr) -> Result<()> {
+    ensure!(
+        whole(disk) && id != 0,
+        "Invalid disk identifier or media identity"
+    );
+    // Repeat the physical, removable and writable checks after authentication.
+    let list = metadata(&["list", "-plist", "physical"])
+        .context("Recheck physical disks after administrator approval")?;
+    ensure!(
+        list["AllDisksAndPartitions"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|v| v["DeviceIdentifier"] == disk)),
+        "{disk} is no longer a physical disk. Refresh the card list."
+    );
+    let name = CString::new(disk)?;
+    let current = || unsafe { media_id(name.as_ptr()) };
+    ensure!(
+        current() == id,
+        "The card at {disk} changed during approval. Refresh the card list."
+    );
+    let info = metadata(&["info", "-plist", disk])
+        .with_context(|| format!("Recheck {disk} after administrator approval"))?;
+    ensure!(
+        info["WritableMedia"] != false,
+        "{disk} is read-only. Check the adapter lock."
+    );
+    if candidate(disk, &info, id).is_none() {
+        anyhow::bail!(
+            "{disk} failed the removable card checks. Protocol {}, internal {}, whole {}, removable {}, writable {}, ejectable {}, OS internal {}, block size {}, size {}, name {}.",
+            info["BusProtocol"],
+            info["Internal"],
+            info["WholeDisk"],
+            info["RemovableMedia"],
+            info["WritableMedia"],
+            info["Ejectable"],
+            info["OSInternalMedia"],
+            info["DeviceBlockSize"],
+            info["TotalSize"],
+            info["MediaName"]
+        );
+    }
+    let socket = UnixStream::connect(path).context("Connect to the installer's local socket")?;
+    let device = format!("/dev/r{disk}");
+    ensure!(current() == id, "The card changed before opening {device}.");
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_EXCL | libc::O_NOFOLLOW)
+        .open(&device)
+        .map_err(device_error)
+        .with_context(|| format!("Open {device} for exclusive read/write access"))?;
+    ensure!(current() == id, "The card changed while opening {device}.");
+    if unsafe { pass_fd(socket.as_raw_fd(), file.as_raw_fd()) } != 0 {
+        return Err(std::io::Error::last_os_error()).context("Send the open card to the installer");
+    }
+    Ok(())
+}
+
+// Return helper failures as data so AppleScript cannot conflate errno 1
+// with cancelled authentication or replace the failed operation with a line number.
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
+enum HelperReply {
+    Opened,
+    Failed { detail: String, denied: bool },
+}
+
+impl HelperReply {
+    fn from_result(result: Result<()>) -> Self {
+        match result {
+            Ok(()) => Self::Opened,
+            Err(error) => Self::Failed {
+                denied: error.is::<DiskAccessDenied>(),
+                detail: format!("{error:#}"),
+            },
+        }
+    }
+}
+
 pub fn handle_helper() {
     let mut args = std::env::args_os().skip(1);
     if args.next().as_deref() != Some(std::ffi::OsStr::new("--open-card")) {
         return;
     }
-    let mut open = || -> Option<i32> {
-        let disk = args.next()?.into_string().ok()?;
-        if !whole(&disk) {
-            return None;
-        }
-        let id: u64 = args.next()?.to_str()?.parse().ok()?;
-        // Repeat eligibility checks after the administrator prompt.
-        cards()
-            .ok()?
-            .into_iter()
-            .find(|card| card.disk == disk && card.id == id)?;
-        let disk = CString::new(disk).ok()?;
-        let path = CString::new(args.next()?.to_str()?).ok()?;
-        Some(unsafe { send_disk(disk.as_ptr(), id, path.as_ptr()) })
-    };
-    if open() != Some(0) {
-        eprintln!(
-            "Cannot open the selected card. Check the reader, permissions and write protection."
-        );
-        std::process::exit(1);
-    }
+    let result = (|| -> Result<()> {
+        let disk = args.next().context("Missing disk identifier")?;
+        let id = args.next().context("Missing media identity")?;
+        let path = args.next().context("Missing installer socket")?;
+        send_card(
+            disk.to_str().context("Invalid disk name")?,
+            id.to_str()
+                .context("Invalid media identity")?
+                .parse()
+                .context("Parse media identity")?,
+            &path,
+        )
+    })();
+    println!(
+        "{}",
+        serde_json::to_string(&HelperReply::from_result(result)).unwrap()
+    );
     std::process::exit(0);
 }
+
+fn check_reply(output: &[u8]) -> Result<()> {
+    if output.trim_ascii() == b"cancelled" {
+        anyhow::bail!("Administrator approval was cancelled. No data was written.");
+    }
+    match serde_json::from_slice(output)
+        .context("Invalid response from the administrator helper")?
+    {
+        HelperReply::Opened => Ok(()),
+        HelperReply::Failed { detail, denied } => {
+            if denied {
+                return Err(DiskAccessDenied(detail).into());
+            }
+            anyhow::bail!(detail)
+        }
+    }
+}
+
+const AUTHORIZE: &str = r#"on run argv
+        set cmd to quoted form of (item 1 of argv) & " --open-card " & quoted form of (item 2 of argv) & " " & quoted form of (item 3 of argv) & " " & quoted form of (item 4 of argv)
+        try
+            return do shell script cmd with administrator privileges
+        on error number -128
+            return "cancelled"
+        end try
+    end run"#;
 
 fn open_card(card: &Card) -> Result<File> {
     let dir = tempfile::Builder::new()
         .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
-        .tempdir_in("/private/tmp")?;
+        .tempdir_in("/private/tmp")
+        .context("Create the private card handoff directory")?;
     let path = dir.path().join("card");
-    let listener = UnixListener::bind(&path)?;
-    let out = Command::new("/usr/bin/osascript").args(["-e", r#"on run argv
-        set cmd to quoted form of (item 1 of argv) & " --open-card " & quoted form of (item 2 of argv) & " " & quoted form of (item 3 of argv) & " " & quoted form of (item 4 of argv)
-        do shell script cmd with administrator privileges
-    end run"#]).arg(std::env::current_exe()?).arg(&card.disk).arg(card.id.to_string()).arg(path).output()?;
+    let listener = UnixListener::bind(&path).context("Create the local card handoff socket")?;
+    let out = Command::new("/usr/bin/osascript")
+        .args(["-e", AUTHORIZE])
+        .arg(std::env::current_exe()?)
+        .arg(&card.disk)
+        .arg(card.id.to_string())
+        .arg(path)
+        .output()
+        .context("Start the macOS administrator prompt")?;
     ensure!(
         out.status.success(),
-        "Card access cancelled or denied. {}",
+        "Administrator command failed ({}). {}",
+        out.status,
         String::from_utf8_lossy(&out.stderr)
     );
+    check_reply(&out.stdout)?;
     listener.set_nonblocking(true)?;
-    let (socket, _) = listener.accept()?;
+    let (socket, _) = listener
+        .accept()
+        .context("Accept the administrator helper connection")?;
     let fd = unsafe { receive_disk(socket.as_raw_fd()) };
-    ensure!(fd >= 0, "Could not receive card access.");
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error())
+            .context("Receive the open card from the administrator helper");
+    }
     let file = unsafe { File::from_raw_fd(fd) };
-    let device = file.metadata()?;
-    let expected = std::fs::metadata(format!("/dev/r{}", card.disk))?;
+    let device = file
+        .metadata()
+        .context("Inspect the device returned by the administrator helper")?;
+    let expected = std::fs::metadata(format!("/dev/r{}", card.disk))
+        .context("Recheck the raw device after opening")?;
     let name = CString::new(card.disk.as_str())?;
     ensure!(
         device.file_type().is_char_device()
             && device.rdev() == expected.rdev()
             && unsafe { media_id(name.as_ptr()) } == card.id,
-        "Invalid card device."
+        "The open device no longer matches the selected card. Refresh and select it again."
     );
     Ok(file)
 }
@@ -212,9 +371,20 @@ fn transfer(
             last = Some(percent);
         }
         let len = (bytes - done).min(buf.len() as u64) as usize;
-        source.read_exact(&mut buf[..len])?;
+        source
+            .read_exact(&mut buf[..len])
+            .map_err(|err| {
+                if phase == "Verifying card" {
+                    device_error(err)
+                } else {
+                    err.into()
+                }
+            })
+            .with_context(|| format!("{phase} failed reading a block at byte {done} of {bytes}"))?;
         digest.update(&buf[..len]);
-        dest.write_all(&buf[..len])?;
+        dest.write_all(&buf[..len])
+            .map_err(device_error)
+            .with_context(|| format!("{phase} failed writing a block at byte {done} of {bytes}"))?;
         done += len as u64;
     }
     progress((phase.into(), Some(100)));
@@ -227,7 +397,8 @@ fn verify(
     expected: &str,
     progress: &impl Fn((String, Option<u8>)),
 ) -> Result<()> {
-    file.rewind()?;
+    file.rewind()
+        .context("Seek to the start of the card for verification")?;
     let hash = transfer(file, std::io::sink(), bytes, "Verifying card", progress)?;
     ensure!(
         hash == expected,
@@ -244,8 +415,11 @@ pub fn write_card(
 ) -> Result<()> {
     let status = |message| progress((message, None));
     let bytes = batch.images[index].bytes;
-    card.check(bytes)?;
-    let (mut base, data) = batch.card_source(index, &status)?;
+    card.check(bytes)
+        .context("Check the selected card before image preparation")?;
+    let (mut base, data) = batch
+        .card_source(index, &status)
+        .context("Prepare the card image before writing")?;
     let expected = transfer(
         base.stream(&data)?,
         std::io::sink(),
@@ -253,12 +427,15 @@ pub fn write_card(
         "Checking image",
         &progress,
     )?;
-    card.check(bytes)?;
+    card.check(bytes)
+        .context("Recheck the selected card before unmounting")?;
     status("Unmounting card…".into());
     diskutil(&["unmountDisk", &card.disk])?;
-    card.check(bytes)?;
+    card.check(bytes)
+        .context("Recheck the selected card after unmounting")?;
     status("Waiting for administrator approval…".into());
-    let mut target = open_card(card)?;
+    let mut target =
+        open_card(card).with_context(|| format!("Accessing /dev/r{} before writing", card.disk))?;
     let hash = transfer(
         base.stream(&data)?,
         &mut target,
@@ -273,9 +450,10 @@ pub fn write_card(
     );
     status("Flushing card…".into());
     if unsafe { flush_disk(target.as_raw_fd()) } != 0 {
-        return Err(std::io::Error::last_os_error()).context("Could not flush card");
+        return Err(device_error(std::io::Error::last_os_error())).context("Could not flush card");
     }
-    verify(&mut target, bytes, &expected, &progress)?;
+    verify(&mut target, bytes, &expected, &progress)
+        .context("Card written but verification failed")?;
     drop(target);
     status("Ejecting card…".into());
     let name = CString::new(card.disk.as_str())?;
@@ -293,10 +471,81 @@ mod tests {
     use crate::{image::Board, provision};
 
     #[test]
-    fn passes_open_file_after_sender_exits() -> Result<()> {
-        unsafe extern "C" {
-            fn pass_fd(sock: i32, fd: i32) -> i32;
+    fn helper_preserves_device_failures_and_only_prompts_for_denials() -> Result<()> {
+        for (code, hint, prompt) in [
+            (libc::EPERM, "Full Disk Access", true),
+            (libc::EACCES, "Full Disk Access", true),
+            (libc::EBUSY, "busy", false),
+            (libc::EROFS, "read-only", false),
+            (libc::ENXIO, "disconnected", false),
+            (libc::EIO, "os error", false),
+        ] {
+            let failure =
+                device_error(std::io::Error::from_raw_os_error(code)).context("Open /dev/rdisk4");
+            let reply = HelperReply::from_result(Err(failure));
+            let error = check_reply(&serde_json::to_vec(&reply)?)
+                .unwrap_err()
+                .context("Accessing card");
+            let message = format!("{error:#}");
+            assert!(
+                message.contains("Open /dev/rdisk4")
+                    && message.contains(hint)
+                    && message.contains(&format!("os error {code}")),
+                "{message}"
+            );
+            assert_eq!(error.is::<DiskAccessDenied>(), prompt);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn distinguish_cancellation_and_local_failures() -> Result<()> {
+        check_reply(b"\"Opened\"\n")?;
+        let cancelled = check_reply(b"cancelled\n").unwrap_err();
+        assert!(cancelled.to_string().contains("cancelled"));
+        assert!(!cancelled.is::<DiskAccessDenied>());
+        let socket = std::io::Error::from_raw_os_error(libc::EACCES);
+        let reply = HelperReply::from_result(Err(socket).context("Connect socket"));
+        let error = check_reply(&serde_json::to_vec(&reply)?).unwrap_err();
+        assert!(!error.is::<DiskAccessDenied>());
+        assert!(error.to_string().contains("Connect socket"));
+        assert!(check_reply(b"").is_err());
+        assert!(send_card("disk1s2", 1, "".as_ref()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn transfer_errors_include_phase_and_block_offset() {
+        let error = transfer(
+            &[42u8; 10][..],
+            std::io::sink(),
+            512,
+            "Verifying card",
+            &drop,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Verifying card failed reading a block at byte 0 of 512")
+        );
+        let error = transfer(
+            &[42u8; 512][..],
+            &mut [0u8; 10][..],
+            512,
+            "Writing card",
+            &drop,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Writing card failed writing a block at byte 0 of 512")
+        );
+    }
+
+    #[test]
+    fn passes_open_file_after_sender_exits() -> Result<()> {
         let (sender, socket) = std::os::unix::net::UnixStream::pair()?;
         {
             let mut source = tempfile::tempfile()?;

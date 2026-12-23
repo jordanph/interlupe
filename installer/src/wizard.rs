@@ -48,9 +48,38 @@ struct PlayerDraft {
     video: Option<Video>,
 }
 
+const DIAGNOSTIC: &str = "bunny-diagnostic-120s.mp4";
+
+fn diagnostic_path(executable: &Path) -> PathBuf {
+    match executable.parent() {
+        Some(dir) if dir.ends_with("Contents/MacOS") => {
+            dir.parent().unwrap().join("Resources").join(DIAGNOSTIC)
+        }
+        _ => Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join(DIAGNOSTIC),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum VideoTarget {
+    Player(usize),
+    Diagnostic,
+}
+
 struct Video {
     path: PathBuf,
     check: ClipCheck,
+}
+
+impl Video {
+    fn selection<'a>(
+        manual: Option<&'a Self>,
+        developer: bool,
+        diagnostic: Option<&'a Self>,
+    ) -> Option<&'a Self> {
+        manual.or(diagnostic.filter(|_| developer))
+    }
 }
 
 enum ClipCheck {
@@ -76,6 +105,7 @@ enum Picker {
 
 pub struct Wizard {
     developer: bool,
+    diagnostic: Option<Video>,
     public_key: Option<PathBuf>,
     verbose: bool,
     persistent: bool,
@@ -113,6 +143,7 @@ impl Wizard {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut wizard = Self {
             developer: false,
+            diagnostic: None,
             public_key: None,
             verbose: true,
             persistent: false,
@@ -245,11 +276,37 @@ impl Wizard {
             .filter(|board| self.players.iter().any(|player| player.board == *board))
     }
 
+    fn set_developer(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.developer = enabled;
+        if enabled {
+            if self.players.len() == 1 && self.connection == Connection::Private {
+                self.connection = Connection::Wifi;
+            }
+            // Share one inspection across current and future rows. A manual
+            // selection always wins, even if the scan finishes afterwards.
+            if self
+                .diagnostic
+                .as_ref()
+                .is_none_or(|v| matches!(v.check, ClipCheck::Failed(_)))
+            {
+                let path = diagnostic_path(&std::env::current_exe().unwrap_or_default());
+                self.check_video(VideoTarget::Diagnostic, path, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn selected_video<'a>(&'a self, player: &'a PlayerDraft) -> Option<&'a Video> {
+        Video::selection(
+            player.video.as_ref(),
+            self.developer,
+            self.diagnostic.as_ref(),
+        )
+    }
+
     fn checking(&self) -> bool {
         self.players.iter().any(|player| {
-            player
-                .video
-                .as_ref()
+            self.selected_video(player)
                 .is_some_and(|video| matches!(video.check, ClipCheck::Checking(_)))
         })
     }
@@ -279,7 +336,7 @@ impl Wizard {
                     let Some(Video {
                         check: ClipCheck::Ready(clip),
                         ..
-                    }) = &player.video
+                    }) = self.selected_video(player)
                     else {
                         return Some("Choose a compatible video for each player.".into());
                     };
@@ -482,7 +539,7 @@ impl Wizard {
                     let path = selected.path().to_owned();
                     match picker {
                         Picker::PublicKey => wizard.public_key = Some(path),
-                        Picker::Video(id) => wizard.check_video(id, path, cx),
+                        Picker::Video(id) => wizard.check_video(VideoTarget::Player(id), path, cx),
                         Picker::Base(board) => {
                             wizard.bases.insert(board, Source::Local(path));
                         }
@@ -495,11 +552,11 @@ impl Wizard {
         .detach();
     }
 
-    fn check_video(&mut self, id: usize, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(player) = self.players.iter_mut().find(|player| player.id == id) else {
+    fn check_video(&mut self, target: VideoTarget, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(slot) = self.video_slot(target) else {
             return;
         };
-        player.video = Some(Video {
+        *slot = Some(Video {
             path: path.clone(),
             check: ClipCheck::Checking(None),
         });
@@ -512,7 +569,7 @@ impl Wizard {
         cx.spawn(async move |wizard, cx| {
             while let Ok(progress) = receive.recv().await {
                 let _ = wizard.update(cx, |wizard, cx| {
-                    if let Some(video) = wizard.player_video_mut(id) {
+                    if let Some(video) = wizard.video_slot(target).and_then(Option::as_mut) {
                         video.check = ClipCheck::Checking(Some(progress));
                         cx.notify();
                     }
@@ -524,7 +581,7 @@ impl Wizard {
             };
             let _ = wizard.update(cx, |wizard, cx| {
                 // A player removed during inspection never shares its ID with a new row.
-                if let Some(video) = wizard.player_video_mut(id) {
+                if let Some(video) = wizard.video_slot(target).and_then(Option::as_mut) {
                     video.check = check;
                     cx.notify();
                 }
@@ -533,15 +590,60 @@ impl Wizard {
         .detach();
     }
 
-    fn player_video_mut(&mut self, id: usize) -> Option<&mut Video> {
-        self.players
-            .iter_mut()
-            .find(|player| player.id == id)?
-            .video
-            .as_mut()
+    fn video_slot(&mut self, target: VideoTarget) -> Option<&mut Option<Video>> {
+        match target {
+            VideoTarget::Diagnostic => Some(&mut self.diagnostic),
+            VideoTarget::Player(id) => self
+                .players
+                .iter_mut()
+                .find(|player| player.id == id)
+                .map(|player| &mut player.video),
+        }
     }
 
-    fn scan_cards(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn card_failure(&mut self, error: anyhow::Error, window: &mut Window, cx: &mut Context<Self>) {
+        self.error = Some(format!("{error:#}"));
+        if !error.is::<flash::DiskAccessDenied>() {
+            return;
+        }
+        let choice = window.prompt(
+            gpui::PromptLevel::Warning,
+            "macOS denied access to the disk",
+            Some(concat!(
+                "Administrator approval and Full Disk Access are separate. ",
+                "In Privacy & Security → Full Disk Access, enable Video Sync Installer. ",
+                "If it’s missing, use + to add the app shown in Finder. ",
+                "This grants broad access to files on your Mac.\n\n",
+                "Reopen the installer if macOS asks. Refresh and confirm the card again to retry. ",
+                "You can also save image files without this permission."
+            )),
+            &["Cancel", "Open Settings"],
+            cx,
+        );
+        self.dialog_open = true;
+        cx.spawn(async move |wizard, cx| {
+            let open = choice.await.ok() == Some(1);
+            let _ = wizard.update(cx, |wizard, cx| {
+                wizard.dialog_open = false;
+                if open {
+                    if let Ok(exe) = std::env::current_exe()
+                        && let Some(bundle) = exe
+                            .ancestors()
+                            .find(|p| p.extension().is_some_and(|ext| ext == "app"))
+                    {
+                        cx.reveal_path(bundle);
+                    }
+                    cx.open_url(
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
+                    );
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn scan_cards(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
@@ -551,15 +653,17 @@ impl Wizard {
         self.progress = Some("Looking for removable cards…".into());
         cx.notify();
         let scan = cx.background_spawn(async { flash::cards() });
-        cx.spawn(async move |wizard, cx| {
+        cx.spawn_in(window, async move |wizard, cx| {
             let result = scan.await;
-            let _ = wizard.update(cx, |wizard, cx| {
-                wizard.progress = None;
-                match result {
-                    Ok(cards) => wizard.targets = Some(cards),
-                    Err(error) => wizard.error = Some(format!("{error:#}")),
-                }
-                cx.notify();
+            let _ = cx.update(|window, cx| {
+                let _ = wizard.update(cx, |wizard, cx| {
+                    wizard.progress = None;
+                    match result {
+                        Ok(cards) => wizard.targets = Some(cards),
+                        Err(error) => wizard.card_failure(error, window, cx),
+                    }
+                    cx.notify();
+                });
             });
         })
         .detach();
@@ -588,7 +692,7 @@ impl Wizard {
         self.dialog_open = true;
         self.error = None;
         cx.notify();
-        cx.spawn(async move |wizard, cx| {
+        cx.spawn_in(window, async move |wizard, cx| {
             let approved =
                 dialog.show().await == rfd::MessageDialogResult::Custom("Erase and write".into());
             if wizard
@@ -621,17 +725,19 @@ impl Wizard {
                 });
             }
             let result = job.await;
-            let _ = wizard.update(cx, |wizard, cx| {
-                wizard.progress = None;
-                wizard.writing = None;
-                wizard.percent = None;
-                match result {
-                    Ok(()) => {
-                        wizard.confirmed_writes.insert(index);
+            let _ = cx.update(|window, cx| {
+                let _ = wizard.update(cx, |wizard, cx| {
+                    wizard.progress = None;
+                    let target = wizard.writing.take().unwrap_or_else(|| "SD card".into());
+                    wizard.percent = None;
+                    match result {
+                        Ok(()) => {
+                            wizard.confirmed_writes.insert(index);
+                        }
+                        Err(error) => wizard.card_failure(error.context(target), window, cx),
                     }
-                    Err(error) => wizard.error = Some(format!("{error:#}")),
-                }
-                cx.notify();
+                    cx.notify();
+                });
             });
         })
         .detach();
@@ -670,7 +776,7 @@ impl Wizard {
                     let Some(Video {
                         check: ClipCheck::Ready(clip),
                         ..
-                    }) = &draft.video
+                    }) = self.selected_video(draft)
                     else {
                         unreachable!("validated player video");
                     };
@@ -732,7 +838,7 @@ impl Wizard {
                             wizard.step = Step::Write;
                             wizard.batch = Some(batch);
                             wizard.scroll.set_offset(point(px(0.), px(0.)));
-                            wizard.scan_cards(0, cx);
+                            wizard.scan_cards(0, window, cx);
                         }
                         Ok(Prepared::Files(result)) => {
                             wizard.password = Self::password_input(window, cx);
@@ -754,4 +860,58 @@ fn filename(path: &Path) -> String {
         .unwrap_or(path.as_os_str())
         .to_string_lossy()
         .into_owned()
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+
+    #[test]
+    fn defaults_only_fill_empty_rows_in_developer_mode() {
+        let diagnostic = Video {
+            path: DIAGNOSTIC.into(),
+            check: ClipCheck::Checking(None),
+        };
+        let manual = Video {
+            path: "art.mp4".into(),
+            check: ClipCheck::Checking(None),
+        };
+        assert!(Video::selection(None, false, Some(&diagnostic)).is_none());
+        assert!(Video::selection(None, true, None).is_none());
+        assert_eq!(
+            Video::selection(None, true, Some(&diagnostic))
+                .unwrap()
+                .path,
+            diagnostic.path
+        );
+        for enabled in [true, false] {
+            assert_eq!(
+                Video::selection(Some(&manual), enabled, Some(&diagnostic))
+                    .unwrap()
+                    .path,
+                manual.path
+            );
+        }
+    }
+
+    #[test]
+    fn diagnostic_is_available_in_sources_and_resolves_inside_the_bundle() {
+        assert!(diagnostic_path(Path::new("target/release/installer")).is_file());
+        let app = Path::new("/Applications/Video Sync Installer.app/Contents");
+        assert_eq!(
+            diagnostic_path(&app.join("MacOS/video-sync-installer")),
+            app.join("Resources").join(DIAGNOSTIC)
+        );
+    }
+
+    #[test]
+    #[ignore = "requires ffprobe"]
+    fn diagnostic_passes_installation_validation() {
+        let path = diagnostic_path(&std::env::current_exe().unwrap());
+        let clip = provision::inspect_clip(&path, |_| {}).unwrap();
+        assert_eq!(
+            (clip.width, clip.height, clip.frames, clip.fps),
+            (1920, 1080, 3600, video_sync::rate::FrameRate::THIRTY)
+        );
+    }
 }
