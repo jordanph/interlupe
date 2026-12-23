@@ -282,13 +282,17 @@ installer checks audio metadata while reading the video index. Silent MP4s
 skip audio setup entirely. Audio device or decoder errors go to stderr and
 leave video running.
 
-The audio worker opens its own MP4 demuxer so video prefetch cannot seek
-the soundtrack early. It prerolls silently, follows submitted video frames
-and seeks on a late start or loop change. It checks playback position every
-250 ms and on skipped frames, seeking again for drift over 80 ms. These
-are software correction thresholds. Output latency depends on the display.
-A flush at the loop boundary can produce a brief gap. Use a single audio
-source for speakers in the same space.
+The audio worker decodes separately from video and queues about 250 ms
+of PCM ahead of the submitted video frame. At a normal loop boundary only
+the decoder rewinds. HDMI keeps playing the queued samples on a continuous
+clock. Loop boundaries use the absolute video frame number so rounding
+to 48 kHz samples does not accumulate across fractional-rate loops.
+
+The worker aligns to late starts and resets output when measured drift
+exceeds 80 ms. It trims audio beyond the video duration and fills any
+shortfall with silence. For a seamless loop, match the soundtrack length
+to the video and check that the waveform joins cleanly. Display latency
+varies. Use a single audio source for speakers in the same space.
 
 Run `make rust-decode` for generated AAC and MP3 tests with a simulated sink.
 For physical verification, connect an HDMI display with speakers before boot.
