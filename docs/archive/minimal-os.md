@@ -1,4 +1,4 @@
-> Historical design notes. See the [current image inventory](../boot-image-manifest.md) for the shipping profiles.
+> Historical design notes. See the [current image inventory](../boot-image-manifest.md) for the shipping image.
 
 # Minimum OS for the video-sync player
 
@@ -11,7 +11,7 @@ board-specific boot files, drivers, binaries and dependency checks against the
 current application.
 
 This document's measured baseline and detailed driver/plugin inventory are for
-the **Zero 2 W**. The application now also implements a Pi 4 H.264 path and a
+the **Zero 2 W**. The application also implements an experimental
 Pi 5 HEVC path; see [hardware targets and setup](../hardware.md). A Pi 5 appliance
 needs AArch64 glibc/runtime libraries, its matched firmware/device tree and updated
 kernel, V4L2 stateless HEVC support, `h265parse` and `v4l2slh265dec` (`v4l2codecs`),

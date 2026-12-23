@@ -11,7 +11,7 @@ class CleanupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(clean, "ROOT", Path(tmp).resolve()):
             keep = ["installer/target/release/bundle/Installer.app/binary",
                     "installer/target/source.tar.xz", "media/clip.mp4",
-                    "artifacts/boot-image/sdcard.img", "artifacts/releases/1/pi4.img.gz",
+                    "artifacts/boot-image/sdcard.img", "artifacts/releases/1/zero2w.img.gz",
                     "artifacts/pi-runs/report.json", "artifacts/local/custom.txt"]
             discard = ["target/debug/player", "installer/target/release/deps/lib",
                        "installer/target/debug/test", "dev/hardware/__pycache__/file.pyc",

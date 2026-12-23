@@ -6601,7 +6601,7 @@ dependencies = [
 
 [[package]]
 name = "video-sync-installer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",

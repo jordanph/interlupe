@@ -664,20 +664,13 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires both Buildroot bases, generated media, ffprobe, and e2fsprogs"]
-    fn exports_a_mixed_board_cluster() -> Result<()> {
-        let zero = fixture_base("VIDEO_SYNC_TEST_BASE")?;
-        let pi4 = fixture_base("VIDEO_SYNC_TEST_PI4_BASE")?;
-        for (path, wrong_board) in [(&zero, Board::Pi4), (&pi4, Board::Zero2w)] {
-            let error = Base::open(path, wrong_board)
-                .err()
-                .context("accepted the wrong image")?;
-            assert!(error.to_string().contains("base for"), "{error:#}");
-        }
-        let bases = BTreeMap::from([(Board::Zero2w, zero), (Board::Pi4, pi4)]);
-        let boards = [Board::Zero2w, Board::Pi4];
-        verify_exports(bases.clone(), &boards, test_wifi())?;
-        verify_exports(bases, &boards, Network::Ethernet)
+    #[ignore = "requires generated media, an installer base, ffprobe, and e2fsprogs"]
+    fn exports_an_ethernet_cluster() -> Result<()> {
+        verify_exports(
+            BTreeMap::from([(Board::Zero2w, fixture_base("VIDEO_SYNC_TEST_BASE")?)]),
+            &[Board::Zero2w; 2],
+            Network::Ethernet,
+        )
     }
 
     const KEY: &str =

@@ -360,7 +360,7 @@ mod tests {
         let public = signer.public_key().as_ref();
         let asset = json!({"download_bytes":10,"image_bytes":512,"download_sha256":"a".repeat(64),"image_sha256":"b".repeat(64)});
         let manifest = json!({"version":"1.0.0","schema":1,"min_installer_version":"0.1.0",
-            "provisioning_version":1,"boards":{"zero2w":asset,"pi4":asset}})
+            "provisioning_version":1,"boards":{"zero2w":asset}})
         .to_string();
         let data = sign(&signer, &manifest);
         assert!(verify(&data, public).is_ok());
@@ -378,7 +378,7 @@ mod tests {
         for invalid in [
             manifest.replace("0.1.0", "99.0.0"),
             manifest.replace("1.0.0", "../bad"),
-            manifest.replace("pi4", "pi5"),
+            manifest.replace("zero2w", "unknown"),
         ] {
             assert!(verify(&sign(&signer, &invalid), public).is_err());
         }
@@ -421,7 +421,7 @@ mod tests {
             image_bytes: 0,
             image_sha256: String::new(),
         };
-        let fetch = || download(&url, &part, &asset, Board::Pi4, &drop);
+        let fetch = || download(&url, &part, &asset, Board::Zero2w, &drop);
         assert!(fetch().is_err());
         assert_eq!(fs::read(&part)?, b"abc");
         fetch()?;
@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires VIDEO_SYNC_TEST_RELEASE pointing at packaged images"]
-    fn signed_mixed_release() -> Result<()> {
+    fn signed_zero2w_release() -> Result<()> {
         let source = PathBuf::from(std::env::var("VIDEO_SYNC_TEST_RELEASE")?).canonicalize()?;
         let host = tempfile::tempdir()?;
         let cache = tempfile::tempdir()?;
@@ -459,11 +459,8 @@ mod tests {
         )?;
         let first = store.select(&[Board::Zero2w], &drop)?;
         assert_eq!(first.sources.len(), 1);
-        assert!(!store.root.join(&version).join("pi4").exists());
         assert!(!part.exists());
-        let both = store.select(&Board::ALL, &drop)?;
-        assert!(both.warning.is_none());
-        assert_eq!(both.sources.len(), 2);
+        assert!(first.warning.is_none());
         fs::write(
             &stable,
             sign(
@@ -478,7 +475,7 @@ mod tests {
         fs::remove_file(&stable)?;
         let offline = store.select(&Board::ALL, &drop)?;
         assert!(offline.warning.is_some());
-        assert_eq!(offline.sources, both.sources);
+        assert_eq!(offline.sources, first.sources);
         let cached = &offline.sources[&Board::Zero2w];
         // Even a valid board and a matching replacement sidecar cannot change the pin.
         let mut image = File::options().write(true).open(cached.path())?;

@@ -31,7 +31,7 @@
 
 ## Board images
 
-- For each board, run Buildroot's `make legal-info` in the matching configured
+- Run Buildroot's `make legal-info` in the matching configured
   build tree. Retain the manifests, licence texts, sources and warnings.
   [Buildroot's manual](https://buildroot.org/downloads/manual/manual.html#legal-info)
   explains gaps that require manual review. Check the kernel, external

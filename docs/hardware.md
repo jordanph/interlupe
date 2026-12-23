@@ -1,15 +1,14 @@
 # Rust hardware development
 
 This guide covers Raspberry Pi OS development over SSH. For installer cards,
-see the [Buildroot profiles](../image/README.md). Recorded results are in
+see the [Buildroot image](../image/README.md). Recorded results are in
 the [hardware test archive](archive/hardware-results.md).
 
-The implemented targets are:
+The Zero 2 W is the supported player. The Pi 5 is an experimental development setup.
 
 | Board | OS | Hardware decoder | Media | Validation |
 | --- | --- | --- | --- | --- |
 | Zero 2 W | Pi OS Lite 32-bit | `v4l2h264dec` | H.264 | Physical decode/KMS tests passed |
-| Pi 4 | Pi OS Lite 32-bit | `v4l2h264dec` | H.264 | Hardware validation pending |
 | Pi 5 | Updated Pi OS Lite 64-bit (Trixie) | `v4l2slh265dec` | HEVC/H.265 | Physical 720p30 and 4K30 decode/KMS evidence |
 
 Edit and build on the Mac; deploy the binary over SSH and run it natively on
@@ -79,7 +78,7 @@ PI_ARCH=arm64 make hardware-display HOST="$PI5_HOST"
 ```
 
 `PI_ARCH=arm64` selects the AArch64 binary, HEVC fixture and hardware decoder.
-The default `PI_ARCH=armhf` retains the Zero 2 W/Pi 4 workflow. Architecture
+The default `PI_ARCH=armhf` retains the Zero 2 W workflow. Architecture
 refers to the installed OS, not just the CPU. The Pi 5 workflow documented here
 requires 64-bit Lite; a previously flashed 32-bit card needs replacing with a
 64-bit installation (back up any needed files before reflashing).

@@ -199,7 +199,7 @@ pub fn inspect(path: &Path, deadline: f64) -> Result<Media> {
     )?)
 }
 
-/// Validate a clip against the shared Zero 2 W and Pi 4 installation profile.
+/// Validate a clip against the Zero 2 W installation profile.
 pub fn inspect_zero2w(ffprobe: &Path, path: &Path, deadline: f64) -> Result<Media> {
     inspect_installation_clip(ffprobe, path, deadline, None)
 }

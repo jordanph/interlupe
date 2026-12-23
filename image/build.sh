@@ -11,7 +11,6 @@ action=${2:-all}
 board=${3:-zero2w}
 case "$board" in
     zero2w) ;;
-    pi4) output="$work/output-pi4" ;;
     *) echo "Unknown image board: $board" >&2; exit 2 ;;
 esac
 

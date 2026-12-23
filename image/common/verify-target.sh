@@ -10,11 +10,6 @@ brcmfmac43430-sdio.raspberrypi,model-zero-2-w.txt
 brcmfmac43430b0-sdio.raspberrypi,model-zero-2-w.bin
 brcmfmac43430b0-sdio.raspberrypi,model-zero-2-w.txt'
         ;;
-    pi4)
-        wifi_files='brcmfmac43455-sdio.raspberrypi,4-model-b.bin
-brcmfmac43455-sdio.raspberrypi,4-model-b.txt
-brcmfmac43455-sdio.raspberrypi,4-model-b.clm_blob'
-        ;;
     *) echo "Unknown image board: $board" >&2; exit 2 ;;
 esac
 
@@ -66,8 +61,3 @@ for module in bcm2835-codec brcmfmac vc4 r8152 asix ax88179_178a; do
         exit 1
     fi
 done
-
-if [ "$board" = pi4 ] && ! grep -Eq '/genet/genet\.ko$' "$target"/lib/modules/*/modules.builtin; then
-    echo "Missing $board built-in Ethernet driver: bcmgenet" >&2
-    exit 1
-fi

@@ -17,30 +17,26 @@ const MIB: u64 = 1024 * 1024;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Board {
     Zero2w,
-    Pi4,
 }
 
 impl Board {
-    pub const ALL: [Self; 2] = [Self::Zero2w, Self::Pi4];
+    pub const ALL: [Self; 1] = [Self::Zero2w];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Zero2w => "Raspberry Pi Zero 2 W",
-            Self::Pi4 => "Raspberry Pi 4 Model B",
         }
     }
 
     pub fn slug(self) -> &'static str {
         match self {
             Self::Zero2w => "zero2w",
-            Self::Pi4 => "pi4",
         }
     }
 
     pub fn disk_signature(self) -> u32 {
         match self {
             Self::Zero2w => 0x5653594e,
-            Self::Pi4 => 0x56535034,
         }
     }
 }
@@ -101,14 +97,9 @@ impl Base {
             "expected a base image with FAT boot, ext4 system, and ext4 data partitions"
         );
         let signature = u32::from_le_bytes(mbr[440..444].try_into()?);
-        let actual = Board::ALL
-            .into_iter()
-            .find(|candidate| candidate.disk_signature() == signature)
-            .context("the base image was not built for a supported Raspberry Pi")?;
         ensure!(
-            actual == board,
-            "selected the {} base for {} players",
-            actual.label(),
+            signature == board.disk_signature(),
+            "expected a base image for {}",
             board.label()
         );
         let mut end = 1;
@@ -332,4 +323,26 @@ pub fn sha256(file: &File) -> Result<String> {
         input.consume(len);
     }
     Ok(format!("{:x}", digest.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_another_board_even_with_a_matching_checksum() -> Result<()> {
+        let mut image = NamedTempFile::new()?;
+        let mut mbr = [0u8; 512];
+        mbr[510..].copy_from_slice(&[0x55, 0xaa]);
+        mbr[450] = 0x0c;
+        mbr[466] = 0x83;
+        mbr[482] = 0x83;
+        image.write_all(&mbr)?;
+        let digest = sha256(&File::open(image.path())?)?;
+        let error = Base::verified(image.path(), Board::Zero2w, &digest)
+            .err()
+            .context("accepted an unknown board")?;
+        assert!(error.to_string().contains("Zero 2 W"), "{error:#}");
+        Ok(())
+    }
 }

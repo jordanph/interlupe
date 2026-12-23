@@ -1,21 +1,23 @@
 # Releasing player software
 
-The Mac app downloads only the boards in the current batch. Each release contains
-both boards from one commit. Only generic Buildroot bases belong in the public
+Each release contains one generic Zero 2 W image. Distribute installer 0.1.1
+or newer before switching the stable channel. Earlier installers require
+additional manifest entries and cannot download the new release.
+Only generic Buildroot images belong in the public
 bucket. Never upload player exports, Wi-Fi configuration, SSH keys or videos.
 
 ## Local packaging
 
-From the repo root, run `make boot-image` and `make boot-image-pi4` using clean
-build volumes. Then run the following with a fresh release number.
+From the repo root, run `make boot-image` using a clean build volume.
+Then run the following with a fresh release number.
 
 ```sh
-python3 tools/package-images.py 0.1.0
-cat artifacts/releases/0.1.0/manifest.json
+python3 tools/package-images.py 0.1.1
+cat artifacts/releases/0.1.1/manifest.json
 ```
 
-The packager checks each disk signature, MBR partition types and provisioning
-checksum, then produces two gzip files and a manifest with exact byte lengths
+The packager checks the disk signature, MBR partition types and provisioning
+checksum, then produces `zero2w.img.gz` and a manifest with exact byte lengths
 and SHA-256 digests. A new output directory prevents accidental replacement.
 The manifest stays unsigned until promotion. The ignored installer integration
 test signs it with an ephemeral test key. See the [test command](../installer/README.md).
@@ -58,24 +60,21 @@ test signs it with an ephemeral test key. See the [test command](../installer/RE
 ## Build, test, then promote
 
 1. Push a stable version tag such as `images-v1.2.0`. **Build player images**
-   builds both targets on separate Linux runners, checks the partitions and
+   builds the Zero 2 W image, checks the partitions and
    retains the compressed `candidate` artifact for 30 days. Check available disk
-   and build time on the first run. If needed, move the build jobs to larger
-   isolated runners.
+   and build time on the first run. If needed, move the build job to a larger
+   isolated runner.
 2. Download the candidate. In its version directory, record
    `shasum -a 256 manifest.json` and compare it with the workflow summary.
-   Prepare local bases for the installer using these commands.
+   Prepare the local base for the installer using these commands.
 
    ```sh
-   for board in zero2w pi4; do
-       gzip -dc "$board.img.gz" > "$board.img"
-       jq -r --arg board "$board" '.boards[$board].image_sha256' manifest.json \
-           > "$board.img.provisioning.sha256"
-   done
+   gzip -dc zero2w.img.gz > zero2w.img
+   jq -r '.boards.zero2w.image_sha256' manifest.json > zero2w.img.provisioning.sha256
    ```
 
 3. Use local images in Output. Check real HDMI playback and power-cycle
-   recovery on each board. Test a mixed set on Ethernet and Wi-Fi, start one
+   recovery. Test two players on USB Ethernet and Wi-Fi. Start one
    player first and check that the late joiner catches up without restarting
    the incumbent. Check visible sync across a loop. Complete the
    [distribution checklist](distribution.md) before public release.

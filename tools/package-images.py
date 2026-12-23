@@ -49,9 +49,8 @@ def main():
     out.mkdir(parents=True)
     boards = {
         "zero2w": package(args.input, "zero2w", 0x5653594E, out),
-        "pi4": package(args.input / "pi4", "pi4", 0x56535034, out),
     }
-    manifest = dict(schema=1, version=args.version, min_installer_version="0.1.0",
+    manifest = dict(schema=1, version=args.version, min_installer_version="0.1.1",
                     provisioning_version=1, boards=boards)
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(out)

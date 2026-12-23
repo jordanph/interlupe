@@ -32,20 +32,11 @@ impl Step {
 
     fn description(self) -> &'static str {
         match self {
-            Self::Players => "Assign a Raspberry Pi model and an aligned H.264 MP4 to each player.",
+            Self::Players => "Name each Raspberry Pi Zero 2 W and choose its H.264 MP4.",
             Self::Network => "Choose how the players will connect to the same local network.",
             Self::Files => "Choose how to prepare your SD cards.",
             Self::Review => "Check the player assignments and output settings.",
             Self::Write => "Choose a player and insert a separate card for each one.",
-        }
-    }
-}
-
-impl Board {
-    fn short_label(self) -> &'static str {
-        match self {
-            Self::Zero2w => "Zero 2 W",
-            Self::Pi4 => "Pi 4 Model B",
         }
     }
 }
@@ -252,33 +243,7 @@ impl Wizard {
         div().id(("player", id)).child(
             card(cx)
                 .child(label(format!("Player {}", index + 1)))
-                .child(
-                    row()
-                        .items_end()
-                        .flex_wrap()
-                        .child(field("Name", &player.name).flex_1().min_w(px(134.)))
-                        .child(column().gap_2().child(label("Pi model")).child(
-                            div().flex().gap_1().children(Board::ALL.map(|board| {
-                                Button::new(board.slug())
-                                    .label(board.short_label())
-                                    .map(|button| {
-                                        if player.board == board {
-                                            button.primary()
-                                        } else {
-                                            button.outline()
-                                        }
-                                    })
-                                    .on_click(cx.listener(move |wizard, _, _, cx| {
-                                        if let Some(player) =
-                                            wizard.players.iter_mut().find(|player| player.id == id)
-                                        {
-                                            player.board = board;
-                                            cx.notify();
-                                        }
-                                    }))
-                            })),
-                        )),
-                )
+                .child(field("Name", &player.name))
                 .child(
                     row()
                         .child(muted(cx).flex_1().min_w_0().truncate().child(video))

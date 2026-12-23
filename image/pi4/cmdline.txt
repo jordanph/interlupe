@@ -1,1 +1,0 @@
-console=serial0,115200 root=PARTUUID=56535034-02 rootfstype=ext4 rootwait ro net.ifnames=0 quiet logo.nologo vt.global_cursor_default=0

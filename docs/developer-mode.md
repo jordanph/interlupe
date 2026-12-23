@@ -7,8 +7,8 @@ rewrite it with Developer Mode off. Rebooting alone preserves SSH access.
 
 ## Prepare the cards
 
-1. Build the [installer and base images](../README.md#build-from-source)
-   or select a release with Developer Mode support. Both boards use the
+1. Build the [installer and base image](../README.md#build-from-source)
+   or select a release with Developer Mode support. Developer Mode uses the
    same player build as normal installations.
 2. On **Players**, enable **Developer Mode**. Choose a single OpenSSH public
    key such as `~/.ssh/id_ed25519.pub`. If needed, create a dedicated pair
@@ -88,7 +88,7 @@ Pause stops playback and election participation while networking stays up.
 Restart resumes or restarts the player. Check the other display keeps
 looping, then verify the returning player joins the existing timeline.
 
-The build uses the Buildroot ARM toolchain for both board models. Deploy
+The build uses the Buildroot ARM toolchain for the Zero 2 W. Deploy
 streams `artifacts/developer/video-sync` over SSH, checks SHA-256 and runs
 the CLI help before replacing the RAM override and restarting playback.
 Check for a fresh startup event and advancing frames. Restore removes the

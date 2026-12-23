@@ -4,7 +4,6 @@ set -eu
 target=$1
 case "$2" in
     zero2w) disk_signature=5653594e ;;
-    pi4) disk_signature=56535034 ;;
     *) echo "Unknown image board: $2" >&2; exit 2 ;;
 esac
 install -d "$target/data"

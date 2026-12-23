@@ -57,7 +57,7 @@ function Home() {
       <dl>
         <dt>Free software for up to 16 screens</dt><dd>No subscription or per-screen fee. If you already have the hardware, you can get started for free.</dd>
         <dt>Setup</dt><dd>A Mac with Video Sync Installer and a microSD card reader.</dd>
-        <dt>Per screen</dt><dd>A Raspberry Pi Zero 2 W or Pi 4 Model B, power supply, microSD card and matching HDMI cable.</dd>
+        <dt>Per screen</dt><dd>A Raspberry Pi Zero 2 W, power supply, microSD card and mini HDMI to HDMI cable.</dd>
         <dt>Network</dt><dd>For multiple players, choose private Wi-Fi without a router, an existing 2.4 GHz WPA2 Personal network or Ethernet. The Zero 2 W needs a USB adapter for Ethernet.</dd>
         <dt>Video</dt><dd>H.264 MP4 up to 1920 × 1080 at a constant 30 fps. Use 8-bit 4:2:0, disable B-frames and start with a keyframe at zero. Include a keyframe at least every 60 frames (2 seconds). All clips need the same frame count.</dd>
       </dl>
@@ -75,17 +75,16 @@ function Home() {
 function Guide() {
   return <article>
     <h1>Set up Video Sync</h1>
-    <p>Start with a Mac, your clips and one Raspberry Pi per screen. Check the <a href="./#requirements">hardware and video requirements</a> before preparing your cards.</p>
+    <p>Start with a Mac, your clips and one Raspberry Pi Zero 2 W per screen. Check the <a href="./#requirements">hardware and video requirements</a> before preparing your cards.</p>
     <h2>1. Open the installer</h2>
-    <p>Launch Video Sync Installer on your Mac. If you’re building from source, install Rust, Xcode Command Line Tools and Docker, then run these commands from the project root. Build only the images for the boards you use.</p>
+    <p>Launch Video Sync Installer on your Mac. If you’re building from source, install Rust, Xcode Command Line Tools and Docker, then run these commands from the project root.</p>
     <pre><code>{`make boot-image       # Zero 2 W
-make boot-image-pi4   # Pi 4 Model B
 ./installer/bundle.sh
 open 'installer/target/release/bundle/Video Sync Installer.app'`}</code></pre>
     <h2>2. Add players</h2>
-    <p>In Players, name each screen, select its board and choose its video. For multiple players, choose Private Wi-Fi and enter the installation country code. One Pi hosts the network automatically. You can also use existing Wi-Fi or Ethernet if the network allows devices to communicate with each other.</p>
+    <p>In Players, name each screen and choose its video. For multiple players, choose Private Wi-Fi and enter the installation country code. One Pi hosts the network automatically. You can also use existing Wi-Fi or Ethernet if the network allows devices to communicate with each other.</p>
     <h2>3. Write the cards</h2>
-    <p>In Output, choose Write SD cards. For local builds, open Advanced and select Use local images. Select <code>artifacts/boot-image/sdcard.img</code> for the Zero 2 W or <code>artifacts/boot-image/pi4/sdcard.img</code> for the Pi 4.</p>
+    <p>In Output, choose Write SD cards. For local builds, open Advanced and select Use local images. Select <code>artifacts/boot-image/sdcard.img</code>.</p>
     <p>Review the set and continue to SD cards. Writing erases the entire selected drive. Disconnect unrelated drives and check the disk identifier and capacity before confirming. Wait for verification and ejection, then label each card with its player name.</p>
     <h2>4. Start playback</h2>
     <p>Insert each card in its Pi. Connect HDMI and any Ethernet cables before powering on. Each player starts automatically. Keep the cards together as a set so the network names match.</p>

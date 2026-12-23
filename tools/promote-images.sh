@@ -3,6 +3,7 @@ set -euo pipefail
 [[ $# == 2 && $1 =~ ^[0-9a-f]{64}$ ]]
 cd "$2"
 printf '%s  manifest.json\n' "$1" | sha256sum -c -
+jq -e '(.boards | keys) == ["zero2w"]' manifest.json > /dev/null
 version=$(jq -er .version manifest.json)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $version == "${PWD##*/}" ]]
 [[ $R2_ACCOUNT_ID =~ ^[0-9a-f]{32}$ && -n $R2_BUCKET ]]
@@ -32,19 +33,17 @@ else
     condition=(--if-match "$etag")
 fi
 
-for board in zero2w pi4; do
-    file="$board.img.gz"
-    key="images/$version/$file"
-    hash=$(jq -er --arg b "$board" '.boards[$b].download_sha256' manifest.json)
-    [[ $hash =~ ^[0-9a-f]{64}$ ]]
-    printf '%s  %s\n' "$hash" "$file" | sha256sum -c -
-    # A retry can reuse an identical object after an interrupted promotion.
-    if ! r2 put-object --key "$key" --body "$file" --if-none-match '*' \
-        --content-type application/gzip --cache-control 'public,max-age=31536000,immutable'; then
-        echo "Checking for an identical existing object" >&2
-    fi
-    r2 get-object --key "$key" "$tmp/$file"
-    cmp "$file" "$tmp/$file"
-done
+file="zero2w.img.gz"
+key="images/$version/$file"
+hash=$(jq -er '.boards.zero2w.download_sha256' manifest.json)
+[[ $hash =~ ^[0-9a-f]{64}$ ]]
+printf '%s  %s\n' "$hash" "$file" | sha256sum -c -
+# A retry can reuse an identical object after an interrupted promotion.
+if ! r2 put-object --key "$key" --body "$file" --if-none-match '*' \
+    --content-type application/gzip --cache-control 'public,max-age=31536000,immutable'; then
+    echo "Checking for an identical existing object" >&2
+fi
+r2 get-object --key "$key" "$tmp/$file"
+cmp "$file" "$tmp/$file"
 r2 put-object --key images/stable.json --body "$tmp/stable.json" "${condition[@]}" \
     --content-type application/json --cache-control 'public,max-age=60'

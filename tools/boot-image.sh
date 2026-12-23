@@ -5,7 +5,6 @@ project=$(cd "$(dirname "$0")/.." && pwd)
 board=${1:-zero2w}
 case "$board" in
     zero2w) output=output; default_export="$project/artifacts/boot-image" ;;
-    pi4) output=output-pi4; default_export="$project/artifacts/boot-image/pi4" ;;
     *) echo "Unknown image board: $board" >&2; exit 2 ;;
 esac
 export_dir=${IMAGE_EXPORT_DIR:-"$default_export"}

@@ -4,30 +4,26 @@ Build with Docker on macOS or Linux.
 
 ```sh
 make boot-image       # Raspberry Pi Zero 2 W
-make boot-image-pi4   # Raspberry Pi 4 Model B
 # Optionally choose the number of cross-build workers.
-IMAGE_JOBS=8 make boot-image-pi4
+IMAGE_JOBS=8 make boot-image
 ```
 
 The Buildroot 2026.08.2 tarball is checked against its pinned SHA-256.
-Docker keeps separate build trees and a shared download cache in the
+Docker keeps the build tree and a download cache in the
 `video-sync-zero2w-build` volume. Set `IMAGE_BUILD_VOLUME` to a different
 name for a fresh build, especially after changing Buildroot package or
 kernel selections. Allow several gigabytes of Docker storage and time
 for kernel, media and host-tool compilation.
 
 The build exports `sdcard.img`, its three partition images, `SHA256SUMS`,
-and root filesystem file hashes and symlink listings. Zero 2 W exports to
-`artifacts/boot-image/`, and Pi 4 Model B exports to
-`artifacts/boot-image/pi4/`. The bases have a 32 MiB FAT partition, a 256 MiB system
+and root filesystem file hashes and symlink listings. The exported image in
+`artifacts/boot-image/` has a 32 MiB FAT partition, a 256 MiB system
 partition, and an empty 512 MiB data partition. The installer replaces the
 data partition with one sized for the selected video.
 
-Both profiles use Raspberry Pi Linux 6.12, the Pi firmware pinned by
-Buildroot, and GStreamer 1.24.13. Each uses its board's kernel configuration,
-device tree, boot firmware and KMS overlay. Both profiles use stateful H.264
-decoding and the same media contract, so they can join the same playback
-cluster. They include `gst-inspect-1.0` and `gst-launch-1.0` for diagnosis.
+The Zero 2 W uses Raspberry Pi Linux 6.12, the Pi firmware pinned by
+Buildroot and GStreamer 1.24.13 for stateful H.264 decoding. The image
+includes `gst-inspect-1.0` and `gst-launch-1.0` for diagnosis.
 
 The startup image appears on HDMI once Linux has initialized VC4. The
 init script draws the bundled 480×270 PPM on the framebuffer before
@@ -36,8 +32,8 @@ KMS. A headless boot continues when the framebuffer is unavailable.
 
 ## Provision a spare SD card
 
-The [macOS installer](../installer/README.md) can populate either base and
-export a mixed batch using [signed downloads](../docs/image-releases.md). For local images, select the base for each model used and keep its
+The [macOS installer](../installer/README.md) can use a [signed download](../docs/image-releases.md)
+or a local base image. For a local build, keep
 `sdcard.img.provisioning.sha256` beside it. To provision from Linux, use the
 manual process below.
 
@@ -53,7 +49,7 @@ under `/data` at runtime.
 | `cluster.json` or `coordinator` | An elected-cluster configuration, or one line such as `192.0.2.10:9400` using your external coordinator's actual address. The cluster file takes precedence. |
 | `private-wifi` | Installer-generated rank, player count, batch suffix, country and WPA2 key, root-owned mode `0600`. Requires the matching `hosts` file. |
 | `wpa_supplicant.conf` | Your Wi-Fi country, SSID and credentials. Set permissions to `0600` and ownership to root. |
-| `ethernet` | Empty file that selects Ethernet and runs DHCP on the first detected Ethernet interface. Use the Pi 4 Ethernet port or a supported USB adapter on the Zero 2 W. Leave all three network files absent for offline playback. |
+| `ethernet` | Empty file that selects Ethernet and runs DHCP on the first detected Ethernet interface. Use a supported USB Ethernet adapter. Leave all three network files absent for offline playback. |
 | `developer` | Optional [Developer Mode](../docs/developer-mode.md) settings. Requires an authorized public key. Each flag occupies one line (`ssh`, optional `verbose` and `persistent`). |
 | `authorized_keys` | Optional OpenSSH public keys, one per line. With this file present, the first boot creates a persistent host key and starts key-only SSH as `player`. |
 | `hostname` and `hosts` | Optional local hostname and additional IPv4 hosts file entries. The image uses DHCP and resolves `.local` names over mDNS on Wi-Fi and Ethernet. Use fixed DHCP leases and hosts entries if you need static addressing. |

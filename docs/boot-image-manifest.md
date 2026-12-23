@@ -1,6 +1,6 @@
 # Player image inventory
 
-The installer supports two Buildroot profiles. Each builds the same ARMv7
+The Zero 2 W Buildroot image includes the ARMv7
 Rust player with GStreamer, a glibc userspace and a board-specific kernel,
 device tree and firmware. The [Pi 5 HEVC experiments](archive/hardware-results.md)
 use Raspberry Pi OS and have no installer image.
@@ -8,7 +8,6 @@ use Raspberry Pi OS and have no installer image.
 | Model | Build | Boot files | Networking |
 | --- | --- | --- | --- |
 | Zero 2 W | `make boot-image` | [Zero 2 W layout](../image/zero2w/genimage.cfg) | Wi-Fi or USB Ethernet |
-| Pi 4 Model B | `make boot-image-pi4` | [Pi 4 layout](../image/pi4/genimage.cfg) | Wi-Fi or onboard Ethernet |
 
 ## Disk layout
 
@@ -27,7 +26,7 @@ Older `vs-ethernet` images still support Ethernet.
 
 ## Runtime dependencies
 
-- The [kernel fragment](../image/common/linux.fragment) and board configs
+- The [kernel fragment](../image/common/linux.fragment) and board configuration
   supply the BCM2835 codec, V4L2, VC4 DRM/KMS, DMA-BUF and CMA support.
   Keep Wi-Fi firmware, regulatory data, Ethernet drivers and device rules.
 - The [post-build script](../image/common/post-build.sh) keeps the core,
