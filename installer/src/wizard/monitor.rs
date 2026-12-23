@@ -8,7 +8,11 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     input::Input,
 };
-use std::{process::Command, time::Duration};
+use std::{
+    process::Command,
+    time::{Duration, Instant},
+};
+use video_sync::diagnostics::Fault;
 
 pub(super) struct Monitor {
     pub(super) open: bool,
@@ -23,6 +27,46 @@ pub(super) struct Monitor {
 struct Sample {
     cpu: Option<(u64, u64)>,
     lines: Vec<String>,
+    problem: Option<&'static str>,
+    detail: Option<String>,
+    since: Option<Instant>,
+    warning: Option<&'static str>,
+    last_recovery: Option<f64>,
+}
+
+impl Sample {
+    fn observe(&mut self, mut next: Sample, now: Instant) {
+        if let Some(problem) = next.problem {
+            let same = self.problem == Some(problem) && self.last_recovery == next.last_recovery;
+            let since = if same { self.since.unwrap_or(now) } else { now };
+            next.since = Some(since);
+            if now.duration_since(since) >= Duration::from_secs(15) {
+                next.warning = Some(problem);
+                if let Some(detail) = next.detail.take() {
+                    next.lines.push(detail);
+                }
+            }
+        }
+        *self = next;
+    }
+
+    fn disconnected(error: String) -> Self {
+        let problem = if error.contains("Host key verification failed")
+            || error.contains("IDENTIFICATION HAS CHANGED")
+        {
+            "Verify this player’s SSH host key in Terminal before reconnecting."
+        } else if error.contains("Permission denied") {
+            "Check that your SSH agent has the private key selected for Developer Mode."
+        } else {
+            "Cannot reach the monitor. Check player power, network, hostname and Developer Mode."
+        };
+        Self {
+            lines: vec!["Reconnecting…".into()],
+            problem: Some(problem),
+            detail: Some(error),
+            ..Self::default()
+        }
+    }
 }
 
 impl Monitor {
@@ -101,8 +145,9 @@ fn sample(text: &str, previous: Option<(u64, u64)>) -> Option<Sample> {
     let memory = rows.next()?.parse::<u64>().ok()? / 1024;
     let load = rows.next()?.split_whitespace().next()?;
     let signal = rows.next()?.trim_end_matches('.');
-    let power = match rows.next()? {
-        "1" => "Low voltage",
+    let voltage = rows.next()?;
+    let power = match voltage {
+        "1" => "Voltage —",
         "0" => "Voltage OK",
         _ => "Voltage unavailable",
     };
@@ -137,14 +182,54 @@ fn sample(text: &str, previous: Option<(u64, u64)>) -> Option<Sample> {
     let events: Vec<serde_json::Value> = rows
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect();
-    if let Some(last) = events.last() {
+    let mut problem = None;
+    let mut detail = None;
+    // The tail can include a recovery and another outage between polls.
+    // Reset the timer even if the newest symptoms look identical.
+    let mut last_recovery = None;
+    let health = || events.iter().rev().filter(|e| e["event"] == "health");
+    if build == "paused" {
+        lines.push("Playback paused by developer".into());
+    } else if let Some(last) = events.last() {
         let age = uptime - last["uptime_s"].as_f64().unwrap_or(0.);
-        lines.push(format!(
-            "Latest event · {} · {age:.1}s ago",
-            last["event"].as_str().unwrap_or("unknown")
-        ));
-        if let Some(reason) = last["reason"].as_str().or(last["error"].as_str()) {
-            lines.push(reason.into());
+        if matches!(
+            last["event"].as_str(),
+            Some("error" | "cluster_error" | "reacquire")
+        ) {
+            last_recovery = health().next().and_then(|e| e["uptime_s"].as_f64());
+            lines.push("Retrying playback…".into());
+            // Older players only recorded the raw reason. A retry may also
+            // be an intentional session change, with no actionable fault.
+            if let Ok(fault) = serde_json::from_value::<Fault>(last["fault"].clone()) {
+                problem = Some(fault.advice());
+            } else if last["event"] == "cluster_error" {
+                problem = Some(Fault::Setup.advice());
+            } else if last.get("fault").is_none()
+                && (last["event"] == "error"
+                    || events
+                        .iter()
+                        .rev()
+                        .nth(1)
+                        .is_some_and(|e| e["event"] == "error"))
+            {
+                problem = Some(
+                    "Playback keeps failing. Check the player log and verify the clip and network settings.",
+                );
+            }
+            detail = last["reason"]
+                .as_str()
+                .or(last["error"].as_str())
+                .map(str::to_owned);
+        } else {
+            lines.push(format!(
+                "Latest event · {} · {age:.1}s ago",
+                last["event"].as_str().unwrap_or("unknown")
+            ));
+            if age > 15. {
+                problem = Some(
+                    "Player updates stopped. Check power and inspect the live logs for a stalled player.",
+                );
+            }
         }
         if let Some(h) = events
             .iter()
@@ -152,6 +237,15 @@ fn sample(text: &str, previous: Option<(u64, u64)>) -> Option<Sample> {
             .take_while(|v| matches!(v["event"].as_str(), Some("health" | "frame_gap")))
             .find(|v| v["event"] == "health")
         {
+            if problem.is_none() && (h["mode"] == "local" || h["sync_age_s"].as_f64()? >= 15.) {
+                last_recovery = health()
+                    .find(|e| {
+                        e["mode"] == "shared"
+                            && e["sync_age_s"].as_f64().is_some_and(|age| age < 15.)
+                    })
+                    .and_then(|e| e["uptime_s"].as_f64());
+                problem = Some(Fault::Network.advice());
+            }
             lines.push(format!(
                 "{} · {} · leader {} · term {} · frame {} · skipped {}",
                 h["node"].as_str()?,
@@ -176,10 +270,17 @@ fn sample(text: &str, previous: Option<(u64, u64)>) -> Option<Sample> {
         }
     } else {
         lines.push("Waiting for player telemetry".into());
+        problem = Some("No playback data. Check the player settings and video on this SD card.");
     }
     Some(Sample {
         cpu: Some((total, idle)),
         lines,
+        last_recovery,
+        problem: problem.or_else(|| {
+            (voltage == "1").then_some("Low voltage. Check the power supply and USB cable.")
+        }),
+        detail,
+        ..Sample::default()
     })
 }
 
@@ -242,15 +343,13 @@ impl Wizard {
                                 return false;
                             }
                             let entry = wizard.monitor.samples.get_mut(&host).unwrap();
-                            *entry = result
+                            let next = result
                                 .and_then(|text| {
                                     sample(&text, entry.cpu)
                                         .ok_or("Unexpected status response".to_owned())
                                 })
-                                .unwrap_or_else(|e| Sample {
-                                    lines: vec![e],
-                                    cpu: None,
-                                });
+                                .unwrap_or_else(Sample::disconnected);
+                            entry.observe(next, Instant::now());
                             cx.notify();
                             true
                         })
@@ -289,6 +388,7 @@ impl Wizard {
                 .when(!running && !self.monitor.samples.is_empty(),|view|view.child(label("Stopped · last readings")))
                 .child(row().flex_wrap().items_start().children(self.monitor.samples.iter().enumerate().map(|(i,(host,sample))|
                     card(cx).flex_1().min_w(px(400.)).child(label(host.clone()))
+                        .when_some(sample.warning, |view, warning| view.child(div().text_color(cx.theme().danger).child(warning)))
                         .when(sample.lines.is_empty(),|view|view.child(muted(cx).child("Connecting…")))
                         .children(sample.lines.iter().map(|line|muted(cx).child(line.clone())))
                         .child(row().child(copy(("login",i),"Copy SSH",format!("ssh player@{host}")))
@@ -306,7 +406,7 @@ mod tests {
         for invalid in ["", "-p22", "pi;cmd", "player@pi", "$(date)"] {
             assert!(hosts(invalid).is_none());
         }
-        let input = "bundled\n55.1 0\n50000\n102400\n0.2 0 0\n-52.\n-\ncpu 50 0 0 50 0\n";
+        let input = INPUT;
         let health = r#"{"event":"health","node":"video-a","mode":"shared","leader":"video-b","absolute_frame":300,"term":2,"dropped":2,"clock_offset_ms":22.1,"rtt_ms":2.5,"sync_age_s":0.5,"deliver_ms":2,"session_id":"abcd","uptime_s":54}"#;
         let data = sample(&format!("{input}{health}"), Some((50, 25)))
             .unwrap()
@@ -324,6 +424,76 @@ mod tests {
             assert!(data.contains(s), "{data}");
         }
         let failure=sample(&format!("{input}{health}\n{{\"event\":\"error\",\"error\":\"decoder failed\",\"uptime_s\":55}}"),None).unwrap().lines.join(" ");
-        assert!(failure.contains("decoder failed") && !failure.contains("frame 300"));
+        assert!(!failure.contains("decoder failed") && !failure.contains("frame 300"));
+    }
+
+    #[test]
+    fn healthy_frame_between_retry_polls_restarts_grace() {
+        let now = Instant::now();
+        let mut host = Sample::default();
+        host.observe(sample(&format!("{INPUT}{VIDEO}"), None).unwrap(), now);
+        let recovered = r#"{"event":"health","uptime_s":51}"#;
+        let next = sample(&format!("{INPUT}{recovered}\n{VIDEO}"), None).unwrap();
+        host.observe(next, now + Duration::from_secs(16));
+        assert!(host.warning.is_none());
+    }
+
+    const INPUT: &str = "bundled\n55.1 0\n50000\n102400\n0.2 0 0\n-52.\n-\ncpu 50 0 0 50 0\n";
+    const VIDEO: &str = r#"{"event":"error","fault":"video","error":"EOS","uptime_s":52}
+{"event":"reacquire","fault":"video","reason":"EOS","uptime_s":52}"#;
+
+    #[test]
+    fn retries_need_continuous_evidence_and_clear_on_recovery() {
+        let now = Instant::now();
+        let mut host = Sample::default();
+        let retry = || sample(&format!("{INPUT}{VIDEO}"), None).unwrap();
+        for seconds in [0, 9, 14] {
+            host.observe(retry(), now + Duration::from_secs(seconds));
+            assert!(host.warning.is_none());
+            assert!(!host.lines.join(" ").contains("EOS"));
+        }
+        host.observe(retry(), now + Duration::from_secs(15));
+        assert_eq!(host.warning, Some(Fault::Video.advice()));
+        assert!(host.lines.join(" ").contains("EOS"));
+        let paused = sample(
+            &format!("{INPUT}{VIDEO}").replace("bundled", "paused"),
+            None,
+        )
+        .unwrap();
+        host.observe(paused, now + Duration::from_secs(16));
+        assert!(host.warning.is_none());
+        host.observe(retry(), now + Duration::from_secs(17));
+        assert!(host.warning.is_none());
+        host.observe(
+            Sample::disconnected("Permission denied".into()),
+            now + Duration::from_secs(32),
+        );
+        assert!(host.warning.is_none());
+        host.observe(
+            Sample::disconnected("Permission denied".into()),
+            now + Duration::from_secs(47),
+        );
+        assert!(host.warning.unwrap().contains("SSH agent"));
+    }
+
+    #[test]
+    fn sync_recovers_without_warning_and_cumulative_drops_are_not_faults() {
+        let now = Instant::now();
+        let mut host = Sample::default();
+        let reading = |mode: &str, age: f64| {
+            let health = serde_json::json!({"event":"health","node":"a","mode":mode,"absolute_frame":300,
+                "dropped":42,"clock_offset_ms":22.1,"rtt_ms":2.5,"sync_age_s":age,"deliver_ms":2,
+                "session_id":"abcd","uptime_s":54});
+            sample(&format!("{INPUT}{health}"), None).unwrap()
+        };
+        host.observe(reading("local", 9.33), now);
+        host.observe(reading("shared", 0.1), now + Duration::from_secs(10));
+        assert!(host.problem.is_none());
+        host.observe(reading("local", 18.), now + Duration::from_secs(16));
+        assert!(host.warning.is_none());
+        host.observe(reading("local", 33.), now + Duration::from_secs(31));
+        assert_eq!(host.warning, Some(Fault::Network.advice()));
+        host.observe(reading("shared", 0.1), now + Duration::from_secs(32));
+        assert!(host.warning.is_none());
     }
 }

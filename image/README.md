@@ -69,12 +69,34 @@ For a single-board test without a separate coordinator, use this
 
 For a multi-node setup, provision the same cluster map on each card and
 use a distinct `node` value. A player configured for an existing Wi-Fi network waits for a connection and a
-LAN IPv4 address. After 15 seconds without either, HDMI shows a connection
-error and the Pi keeps retrying. Playback starts when Wi-Fi is ready, even
+LAN IPv4 address. After 15 seconds in the same state, HDMI shows either
+Wi-Fi or DHCP guidance and the Pi keeps retrying. Playback starts when Wi-Fi is ready, even
 if other players are still booting. A single-player cluster can start offline.
 The data partition is mounted `noexec`.
 To update the player, rebuild the image and preserve the data
 partition or back it up and restore it before using a replacement card.
+
+## On-screen troubleshooting
+
+The boot screen also checks for missing player settings and a missing or
+empty clip. If playback cannot start or resume, repeated failures of the
+same kind must span at least 15 seconds before a message appears. Retry
+backoff can make this longer. A successful frame submission resets the
+timer. An unavailable HDMI output can prevent the message itself from
+appearing. Use [Live monitor](../docs/developer-mode.md) when available.
+
+| Message | What to check |
+| --- | --- |
+| Can’t join Wi-Fi | Check the 2.4 GHz network name, password and range. |
+| No IP address | Check the router’s DHCP service and available leases. |
+| Waiting for other players | Check power and network connectivity on the other players. |
+| Can’t load player settings | Check card assignment and recreate missing or invalid settings with the installer. |
+| Can’t play the video | Validate the original clip and recreate the affected card. |
+| Can’t start HDMI output | Check the cable, TV input and display mode. |
+
+Regenerate the bundled cards on macOS with `swift dev/error-cards.swift`.
+Deploy the complete image so the launcher, framebuffer permissions, artwork
+and player are updated together.
 
 ## Private Wi-Fi
 

@@ -155,6 +155,7 @@ fn failed_preparation_never_announces_ready() {
         let failure: serde_json::Value = serde_json::from_str(&log).unwrap();
         assert_eq!(failure["event"], "error");
         assert_eq!(failure["phase"], "preparation");
+        assert_eq!(failure["fault"], "video");
         assert!(failure["error"].as_str().unwrap().contains(error));
         std::fs::remove_file(path).unwrap();
         let mut stream = TcpStream::connect(address).unwrap();

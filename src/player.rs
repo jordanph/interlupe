@@ -4,6 +4,7 @@ use crate::{
     backend::{self, BackendKind, Decoder},
     clock::{ClockEstimate, VirtualClock, election_time, monotonic},
     cluster::{self, Cluster, Route},
+    diagnostics::{self, Fault},
     protocol::{Action, Reply, Request, Session, read_message, write_message},
     telemetry::Telemetry,
     timeline::Timeline,
@@ -259,8 +260,12 @@ pub fn run(args: PlayerArgs) -> Result<()> {
                 .context("election state path required")?;
             Cluster::start(config, state, &args.node)
         })
-        .transpose().inspect_err(|e| {
-            let _ = output.record(&json!({"event":"cluster_error","node":args.node,"uptime_s":monotonic(),"error":format!("{e:#}")}));
+        .transpose()
+        .inspect_err(|e| {
+            if args.continuous {
+                diagnostics::failed(Fault::Setup);
+            }
+            let _ = output.record(&json!({"event":"cluster_error","fault":Fault::Setup,"node":args.node,"uptime_s":monotonic(),"error":format!("{e:#}")}));
         })?;
     let coordinator = cluster.as_ref().map_or_else(
         || Coordinator::Static(args.coordinator.clone()),
@@ -270,12 +275,23 @@ pub fn run(args: PlayerArgs) -> Result<()> {
     loop {
         let mut active_since = None;
         let result = run_session(&args, &coordinator, &mut active_since, &mut output);
+        // Session changes and handoffs are normal during elections.
+        let fault = result
+            .as_ref()
+            .err()
+            .filter(|e| !e.is::<CoordinatorAvailable>() && !e.is::<Reacquire>())
+            .map(|e| e.downcast_ref::<Fault>().copied().unwrap_or(Fault::Network));
         if let Err(error) = &result {
             let transition = error.is::<CoordinatorAvailable>();
+            if args.continuous
+                && let Some(kind) = fault
+            {
+                diagnostics::failed(kind);
+            }
             if !transition || args.continuous {
                 output.record(&json!({"event":if transition {"joining"} else {"error"},
                     "node":args.node,"uptime_s":monotonic(),"error":format!("{error:#}"),
-                    "phase":if active_since.is_some() {"playback"} else {"preparation"}}))?;
+                    "fault":fault,"phase":if active_since.is_some() {"playback"} else {"preparation"}}))?;
             }
         }
         if let Coordinator::Elected(route) = &coordinator {
@@ -294,7 +310,7 @@ pub fn run(args: PlayerArgs) -> Result<()> {
         if active_since.is_some_and(|started| monotonic() - started >= 30.0) {
             delay = 1;
         }
-        let retry = json!({"event": "reacquire", "node":args.node,"uptime_s":monotonic(),"retry_s": delay,
+        let retry = json!({"event": "reacquire", "node":args.node,"uptime_s":monotonic(),"retry_s": delay,"fault":fault,
             "reason": result.err().map(|e| format!("{e:#}")).unwrap_or_else(|| "session ended".into())});
         output.record(&retry)?;
         eprintln!("{retry}");
@@ -329,7 +345,18 @@ fn run_session(
 ) -> Result<()> {
     let started = monotonic();
     let clock = Arc::new(VirtualClock::new(args.offset_ms, args.drift_ppm));
-    let mut backend = backend::create(args.backend, &args.media, args.decoder)?;
+    let backend_error = |e: anyhow::Error| {
+        if e.is::<Fault>() {
+            e
+        } else {
+            e.context(match args.backend {
+                BackendKind::Kms => Fault::Display,
+                _ => Fault::Video,
+            })
+        }
+    };
+    let mut backend =
+        backend::create(args.backend, &args.media, args.decoder).map_err(backend_error)?;
     let measurement = backend.measurement();
     let sync = Arc::new(Mutex::new(ClockSync::default()));
     let deadline = monotonic() + args.startup_timeout;
@@ -341,7 +368,7 @@ fn run_session(
                 .local_session()
                 .context("missing pair configuration")?;
             validate(&local)?;
-            backend.prepare(&local, deadline)?;
+            backend.prepare(&local, deadline).map_err(backend_error)?;
             Some((local.fps, local.frames))
         }
         _ => None,
@@ -376,13 +403,14 @@ fn run_session(
                         break (config, false);
                     }
                 } else if let Some(contract) = prepared {
-                    ensure!(
-                        contract == (config.fps, config.frames),
-                        "media timeline mismatch"
-                    );
+                    if contract != (config.fps, config.frames) {
+                        return Err(
+                            anyhow::anyhow!("media timeline mismatch").context(Fault::Video)
+                        );
+                    }
                 } else {
                     // Validation and preroll must precede READY, even for late joins.
-                    backend.prepare(&config, deadline)?;
+                    backend.prepare(&config, deadline).map_err(backend_error)?;
                 }
                 term = current_term;
                 session = Some(config);
@@ -394,7 +422,9 @@ fn run_session(
                     {
                         validate(&local)?;
                         if !pair {
-                            backend.prepare(&local, monotonic() + args.startup_timeout)?;
+                            backend
+                                .prepare(&local, monotonic() + args.startup_timeout)
+                                .map_err(backend_error)?;
                         }
                         if !route.start_local_playback(&mut local) {
                             return Err(CoordinatorAvailable.into());
@@ -609,8 +639,11 @@ fn run_session(
             }
             let dispatch = monotonic();
             let decoder_frame = target + decoder_offset;
-            backend.deliver(decoder_frame)?;
+            backend.deliver(decoder_frame).map_err(backend_error)?;
             let oracle = monotonic(); // Measurement only; never drives frame selection.
+            if first && args.continuous {
+                diagnostics::recovered();
+            }
             let mode = if connected && age <= holdover {
                 "shared"
             } else {
@@ -658,7 +691,9 @@ fn run_session(
             }
             previous = target;
             if target + 1 < count {
-                backend.prepare_ahead(decoder_frame)?;
+                backend
+                    .prepare_ahead(decoder_frame)
+                    .map_err(backend_error)?;
             }
         }
         if let Some(stats) = backend.finish()? {

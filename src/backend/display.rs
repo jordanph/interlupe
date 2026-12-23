@@ -1,4 +1,5 @@
 use super::{Decoder, PlaybackBackend, decode::GstDecode};
+use crate::diagnostics::Fault;
 use crate::rate::FrameRate;
 use crate::{clock::monotonic, protocol::Session};
 use anyhow::{Context, Result, bail, ensure};
@@ -60,7 +61,7 @@ impl GstDisplay {
     }
 
     fn with_sink(path: &Path, decoder: Decoder, sink: &str) -> Result<Self> {
-        let decode = GstDecode::for_display(path, decoder)?;
+        let decode = GstDecode::for_display(path, decoder).context(Fault::Video)?;
         let pipeline = gst::parse::launch(&format!(
             "appsrc name=display_input is-live=true format=time max-buffers=1 max-bytes=0 max-time=0 block=false leaky-type=downstream ! {sink} name=display_output sync=false async=false qos=false enable-last-sample=false"
         ))
@@ -107,7 +108,10 @@ impl PlaybackBackend for GstDisplay {
     }
 
     fn prepare(&mut self, session: &Session, deadline: f64) -> Result<()> {
-        let metadata = self.decode.validate_media(session, deadline)?;
+        let metadata = self
+            .decode
+            .validate_media(session, deadline)
+            .context(Fault::Video)?;
         if self.output.has_property("force-modesetting") {
             if let Some(connector_id) = matching_hdmi_connector(
                 Path::new("/sys/class/drm"),
@@ -149,14 +153,16 @@ impl PlaybackBackend for GstDisplay {
         let allowed = source_pad.peer_query_caps(None);
         ensure!(!allowed.is_empty(), "display supports no video formats");
         self.decode.set_output_caps(&allowed, source_pad)?;
-        self.decode.preroll(&metadata, deadline)?;
+        self.decode
+            .preroll(&metadata, deadline)
+            .context(Fault::Video)?;
         self.fps = session.fps;
         if let (Some(path), Some(codec)) = (&self.audio_path, metadata.audio) {
             self.audio = super::audio::Output::start(path, codec, session.frames, session.fps)
                 .map_err(|err| eprintln!("Cannot start HDMI audio: {err}"))
                 .ok();
         }
-        let mut caps = self.decode.caps()?;
+        let mut caps = self.decode.caps().context(Fault::Video)?;
         caps.make_mut().set("framerate", session.fps.caps_rate());
         ensure!(
             caps.can_intersect(&allowed),
@@ -171,7 +177,7 @@ impl PlaybackBackend for GstDisplay {
 
     fn deliver(&mut self, absolute: i64) -> Result<()> {
         self.check_error()?;
-        let sample = self.decode.sample(absolute)?;
+        let sample = self.decode.sample(absolute).context(Fault::Video)?;
         // Copy only buffer metadata: retain hardware surfaces without copying pixels.
         let mut buffer = super::sand::kms_buffer(&sample)?;
         let buffer_ref = buffer.get_mut().context("display buffer is not writable")?;
@@ -206,7 +212,7 @@ impl PlaybackBackend for GstDisplay {
     }
 
     fn prepare_ahead(&mut self, absolute: i64) -> Result<()> {
-        self.decode.prepare_ahead(absolute)
+        self.decode.prepare_ahead(absolute).context(Fault::Video)
     }
 
     fn finish(&mut self) -> Result<Option<serde_json::Value>> {

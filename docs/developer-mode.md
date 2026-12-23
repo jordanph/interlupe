@@ -48,6 +48,19 @@ includes differences between boot epochs. It is not a measure of screen skew.
 CPU usage needs two readings. Radio signal and voltage alarms depend on
 driver support. Polling and logging add load, particularly on the Zero 2 W.
 
+Live monitor waits for the same problem on a player for at least 15 seconds
+before showing advice. It checks SSH access, missing or stale telemetry,
+playback retries, local fallback, stale sync and low voltage. A fresh healthy
+reading clears the warning. Stale event detection allows 15 seconds for the
+normal ten-second sampling interval before starting the warning timer.
+Developer pause suppresses playback warnings. A peer outage while video
+continues locally only produces monitor guidance. Brief elections, cumulative
+skipped frames and individual frame gaps do not trigger a warning.
+
+The raw log retains short failures for investigation. New player errors and
+retries include a `fault` field (`setup`, `video`, `display` or `network`).
+Normal handoffs and session changes can have a null fault.
+
 Run these examples from the repository root, replacing the IPs as needed.
 
 ```sh

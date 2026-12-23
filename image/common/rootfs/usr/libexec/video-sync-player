@@ -1,12 +1,39 @@
 #!/bin/sh
 set -eu
 
-# Wait for a provisioned node while leaving networking and SSH independent.
-while [ ! -d /run/video-sync ] || [ ! -s /data/node ] ||
-    [ ! -r /data/media/loop.mp4 ] ||
-    { [ ! -s /data/cluster.json ] && [ ! -s /data/coordinator ]; }; do
-    sleep 2
-done
+# Each probe sets problem on failure. Count full seconds with the same
+# cause, including when association succeeds but DHCP is still pending.
+grace=15
+wait_until_ready() {
+    previous=
+    elapsed=0
+    drawn=false
+    while ! "$1"; do
+        if [ "$problem" != "$previous" ]; then
+            elapsed=0
+            previous=$problem
+            if "$drawn"; then /usr/libexec/video-sync-splash boot-splash || :; fi
+            drawn=false
+        fi
+        if [ "$elapsed" -ge "$grace" ] && ! "$drawn"; then
+            if /usr/libexec/video-sync-splash "$problem"; then drawn=true; fi
+        fi
+        sleep 1
+        elapsed=$((elapsed + 1))
+    done
+    if "$drawn"; then /usr/libexec/video-sync-splash boot-splash || :; fi
+}
+
+provisioned() {
+    problem=setup-error
+    [ -d /run/video-sync ] && [ -s /data/node ] &&
+        { [ -s /data/cluster.json ] || [ -s /data/coordinator ]; } || return 1
+    problem=video-error
+    [ -s /data/media/loop.mp4 ] && [ -r /data/media/loop.mp4 ]
+}
+
+wait_until_ready provisioned
+export VIDEO_SYNC_SPLASH=1
 # Limit restart rate. Force a fresh plugin probe if the service is restarted.
 sleep 2
 node=$(cat /data/node)
@@ -34,34 +61,25 @@ if [ -s /data/private-wifi ] || [ -f /data/ethernet ] || [ ! -s /data/wpa_suppli
     start_player "$@"
 fi
 if [ -s /data/cluster.json ]; then
-    cluster_size=$(/usr/bin/video-sync cluster-size /data/cluster.json)
+    # Let the player report malformed configuration through its normal error path.
+    if ! cluster_size=$(/usr/bin/video-sync cluster-size /data/cluster.json); then
+        start_player "$@"
+    fi
     if [ "$cluster_size" -eq 1 ]; then
         start_player "$@"
     fi
 fi
 
 wifi_ready() {
-    [ "$(cat /sys/class/net/wlan0/carrier 2>/dev/null)" = 1 ] &&
-        ip -4 addr show dev wlan0 2>/dev/null |
+    problem=wifi-error
+    [ "$(cat /sys/class/net/wlan0/carrier 2>/dev/null)" = 1 ] || return 1
+    problem=dhcp-error
+    # A link-local fallback address cannot reach the other LAN players.
+    ip -4 addr show dev wlan0 2>/dev/null |
         grep -Eq '^[[:space:]]*inet .* scope global([[:space:]]|$)'
 }
 
-# Allow time for association and DHCP before displaying an error. A
-# link-local fallback address is insufficient for joining the Wi-Fi LAN.
-wifi_timeout=15
-seconds_offline=0
-error_drawn=false
-while ! wifi_ready; do
-    if [ "$seconds_offline" -eq "$wifi_timeout" ] && ! "$error_drawn"; then
-        if /usr/libexec/video-sync-splash wifi-error; then
-            error_drawn=true
-        fi
-    fi
-    sleep 1
-    if [ "$seconds_offline" -lt "$wifi_timeout" ]; then
-        seconds_offline=$((seconds_offline + 1))
-    fi
-done
+wait_until_ready wifi_ready
 
 # The Wi-Fi and DHCP services keep retrying independently. After a
 # sustained disconnect, release the display and let init retry this service.
@@ -73,13 +91,17 @@ while kill -0 "$player_pid" 2>/dev/null; do
     if wifi_ready; then
         seconds_offline=0
     else
-        seconds_offline=$((seconds_offline + 1))
-        if [ "$seconds_offline" -eq "$wifi_timeout" ]; then
+        if [ "$problem" != "$previous" ]; then
+            previous=$problem
+            seconds_offline=0
+        fi
+        if [ "$seconds_offline" -ge "$grace" ]; then
             kill "$player_pid" 2>/dev/null || :
             wait "$player_pid" || :
-            /usr/libexec/video-sync-splash wifi-error || :
+            /usr/libexec/video-sync-splash "$problem" || :
             exit 0
         fi
+        seconds_offline=$((seconds_offline + 1))
     fi
     sleep 1
 done
