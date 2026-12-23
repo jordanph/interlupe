@@ -1,6 +1,7 @@
 import argparse
 import json
 import math
+from fractions import Fraction
 from pathlib import Path
 
 
@@ -33,7 +34,7 @@ def analyze(paths, threshold=33, min_coverage=.99):
             continue
         config = prepared[0]["config"]
         configs.append(config)
-        expected = math.ceil(config["duration"] * config["fps"])
+        expected = math.ceil(config["duration"] * Fraction(config["fps"]))
         frames = [r for r in records if r["event"] == "frame"]
         by_frame = {r["absolute_frame"]: r for r in frames}
         if len(by_frame) != len(frames):

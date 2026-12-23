@@ -1,4 +1,5 @@
 //! Full media validation for installation and stream metadata for player startup.
+use crate::rate::FrameRate;
 use std::{
     io::{BufRead, BufReader, Read},
     path::Path,
@@ -12,9 +13,6 @@ use serde::Deserialize;
 
 use crate::{backend::Decoder, clock::monotonic, protocol::Session};
 
-/// Bound the amount of sequential decoding after a key-unit seek at 30 fps.
-pub(crate) const MAX_KEYFRAME_INTERVAL: u32 = 60;
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Audio {
     Aac,
@@ -25,7 +23,7 @@ pub enum Audio {
 pub struct Media {
     pub audio: Option<Audio>,
     pub codec: String,
-    pub fps: u32,
+    pub fps: FrameRate,
     pub frames: u32,
     pub width: u32,
     pub height: u32,
@@ -69,41 +67,34 @@ struct Frame {
     pict_type: String,
 }
 
-fn is_thirty_fps(rate: &str) -> bool {
-    let Some((num, den)) = rate.split_once('/') else {
-        return false;
-    };
-    match (num.parse::<u64>(), den.parse::<u64>()) {
-        (Ok(num), Ok(den)) => den > 0 && den.checked_mul(30) == Some(num),
-        _ => false,
-    }
-}
-
 impl Probe {
-    fn stream(&self) -> Result<&Stream> {
+    fn stream(&self) -> Result<(&Stream, FrameRate)> {
         let [stream] = self.streams.as_slice() else {
             anyhow::bail!("expected one video stream");
         };
         ensure!(
-            matches!(stream.codec_name.as_str(), "h264" | "hevc")
-                && is_thirty_fps(&stream.avg_frame_rate)
-                && is_thirty_fps(&stream.r_frame_rate),
-            "media requires H.264 or HEVC at constant 30 fps"
+            matches!(stream.codec_name.as_str(), "h264" | "hevc"),
+            "media requires H.264 or HEVC"
+        );
+        let fps = stream.avg_frame_rate.parse::<FrameRate>()?;
+        ensure!(
+            fps == stream.r_frame_rate.parse::<FrameRate>()?,
+            "video must have a constant frame rate"
         );
         ensure!(
             stream.width > 0 && stream.height > 0,
             "invalid video dimensions"
         );
-        Ok(stream)
+        Ok((stream, fps))
     }
 }
 
 impl Stream {
-    fn media(&self, frames: u32, keyframes: Vec<u32>) -> Media {
+    fn media(&self, fps: FrameRate, frames: u32, keyframes: Vec<u32>) -> Media {
         Media {
             audio: None,
             codec: self.codec_name.clone(),
-            fps: 30,
+            fps,
             frames,
             width: self.width,
             height: self.height,
@@ -118,7 +109,8 @@ pub fn parse_probe(bytes: &[u8]) -> Result<Media> {
 }
 
 fn validate_frames(probe: &Probe) -> Result<Media> {
-    let stream = probe.stream()?;
+    let (stream, fps) = probe.stream()?;
+    let limit = fps.max_gop();
     let first = probe.frames.first().context("expected video frames")?;
     ensure!(first.key_frame == 1, "first frame must be a keyframe");
     let mut keyframes = Vec::new();
@@ -132,7 +124,7 @@ fn validate_frames(probe: &Probe) -> Result<Media> {
             .parse()
             .context("invalid frame timestamp")?;
         ensure!(
-            pts.is_finite() && (pts - index as f64 / 30.0).abs() <= 0.00001,
+            pts.is_finite() && (pts - index as f64 / f64::from(fps)).abs() <= 0.00001,
             "non-constant timestamps or nonzero first timestamp"
         );
         if frame.key_frame == 1 {
@@ -146,12 +138,12 @@ fn validate_frames(probe: &Probe) -> Result<Media> {
         .zip(keyframes.iter().copied().skip(1).chain([frames]))
     {
         ensure!(
-            end - start <= MAX_KEYFRAME_INTERVAL,
-            "keyframe at frame {start} covers {} frames. Export with a keyframe every {MAX_KEYFRAME_INTERVAL} frames (2 seconds) or less for fast synchronization.",
+            end - start <= limit,
+            "keyframe at frame {start} covers {} frames. Export with a keyframe every {limit} frames (2 seconds) or less for fast synchronization.",
             end - start
         );
     }
-    Ok(stream.media(frames, keyframes))
+    Ok(stream.media(fps, frames, keyframes))
 }
 
 // The inexpensive index probe includes audio. Keep the full frame scan
@@ -191,14 +183,14 @@ fn parse_stream_probe(bytes: &[u8], session_frames: u32) -> Result<Media> {
         frames: vec![],
         format: None,
     };
-    let stream = probe.stream()?;
+    let (stream, fps) = probe.stream()?;
     // Fragmented MP4 can omit the index count. Installation checks the actual
     // frame count, and playback uses the session count for that file.
     let frames = match stream.nb_frames.as_deref() {
         None | Some("N/A") => session_frames,
         Some(frames) => frames.parse().context("invalid video frame count")?,
     };
-    let mut media = stream.media(frames, Vec::new());
+    let mut media = stream.media(fps, frames, Vec::new());
     media.audio = audio.unwrap_or_else(|error| {
         eprintln!("Audio disabled: {error}");
         None
@@ -211,7 +203,7 @@ impl Media {
         self.check_timing(session.fps, session.frames)
     }
 
-    pub fn check_timing(&self, fps: u32, frames: u32) -> Result<()> {
+    pub fn check_timing(&self, fps: FrameRate, frames: u32) -> Result<()> {
         ensure!(
             self.fps == fps && self.frames == frames,
             "video does not match session frame rate/count"
@@ -327,7 +319,7 @@ fn inspect_installation_clip(
         }),
         "select an MP4 video"
     );
-    let stream = probe.stream()?;
+    let (stream, _) = probe.stream()?;
     ensure!(
         stream.codec_name == "h264" && stream.pix_fmt.as_deref() == Some("yuv420p"),
         "installation videos require 8-bit 4:2:0 H.264"
@@ -469,6 +461,39 @@ mod tests {
         parse_probe(&serde_json::to_vec(&value)?)
     }
     #[test]
+    fn every_rate_checks_pts_group_length_and_session() {
+        for (rate, fps) in ["24000/1001", "24/1", "25/1", "30000/1001", "30/1"]
+            .into_iter()
+            .zip(FrameRate::SUPPORTED)
+        {
+            let mut data = fixture();
+            for key in ["avg_frame_rate", "r_frame_rate"] {
+                data["streams"][0][key] = json!(rate);
+            }
+            for (i, frame) in data["frames"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .enumerate()
+            {
+                frame["best_effort_timestamp_time"] =
+                    json!(format!("{:.6}", i as f64 / f64::from(fps)));
+                frame["key_frame"] = json!(u8::from(i % fps.max_gop() as usize == 0));
+            }
+            let media = parse(data.clone()).unwrap();
+            assert_eq!(media.fps, fps);
+            for other in FrameRate::SUPPORTED {
+                assert_eq!(media.check_timing(other, 90).is_ok(), fps == other);
+            }
+            let mut broken = data.clone();
+            broken["frames"][44]["best_effort_timestamp_time"] = json!("1.0");
+            assert!(parse(broken).is_err());
+            data["frames"][fps.max_gop() as usize]["key_frame"] = json!(0);
+            assert!(parse(data).is_err());
+        }
+    }
+
+    #[test]
     fn valid_media_and_session_mismatch() {
         let m = parse(fixture()).unwrap();
         assert_eq!(m.frames, 90);
@@ -476,7 +501,7 @@ mod tests {
         let mut session = Session {
             session_id: "test".into(),
             sequence: 1,
-            fps: 30,
+            fps: FrameRate::THIRTY,
             frames: 90,
             duration: 3.0,
             start: None,
@@ -512,7 +537,7 @@ mod tests {
         let bytes = serde_json::to_vec(&data).unwrap();
         let media = parse_stream_probe(&bytes, 90).unwrap();
         assert_eq!(media.frames, 19036);
-        assert!(media.check_timing(30, 90).is_err());
+        assert!(media.check_timing(FrameRate::THIRTY, 90).is_err());
         assert!(parse_probe(&bytes).is_err());
     }
 

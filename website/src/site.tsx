@@ -59,7 +59,7 @@ function Home() {
         <dt>Setup</dt><dd>A Mac with Video Sync Installer and a microSD card reader.</dd>
         <dt>Per screen</dt><dd>A Raspberry Pi Zero 2 W, power supply, microSD card and mini HDMI to HDMI cable.</dd>
         <dt>Network</dt><dd>For multiple players, choose private Wi-Fi without a router, an existing 2.4 GHz WPA2 Personal network or Ethernet. The Zero 2 W needs a USB adapter for Ethernet.</dd>
-        <dt>Video</dt><dd>H.264 MP4 up to 1920 × 1080 at a constant 30 fps. Use 8-bit 4:2:0, disable B-frames and start with a keyframe at zero. Include a keyframe at least every 60 frames (2 seconds). All clips need the same frame count.</dd>
+        <dt>Video</dt><dd>H.264 MP4 up to 1920 × 1080 at a constant 23.976, 24, 25, 29.97 or 30 fps. Use 8-bit 4:2:0, disable B-frames and start with a keyframe at zero. Include a keyframe at least every two seconds. All clips need the same frame rate and frame count.</dd>
       </dl>
     </section>
     <CompareLinks />

@@ -29,7 +29,7 @@ loop seeking, or performance. These still require the actual Pi 5.
 The [Pi 5 test record](archive/hardware-results.md#pi-5-sand-metadata-fix--3-november-2026)
 covers physical 720p30 and 4K30 playback. Translating SAND metadata at the
 KMS boundary resolved the initial 4K30 failure with linear-NV12 conversion.
-The initial contract remains 30 fps, no B frames, a keyframe at zero and at least every 60 frames, and
+Use a constant 23.976, 24, 25, 29.97 or 30 fps, no B frames, a keyframe at zero and at least every two seconds, and
 matching frame counts/loop durations across nodes. Different nodes may use
 different codecs; no protocol or coordinator change is needed.
 
@@ -322,3 +322,20 @@ automatic fallback from KMS to a windowed sink. Errors fail the session and
 release both output and decoder resources.
 
 [Earlier test results](archive/hardware-results.md)
+
+### Checking source cadence through HDMI
+
+Generate the five silent 1080p counter clips in an empty directory with
+`python3 dev/hardware/rate_markers.py generate artifacts/rate-clips`.
+The filename is the rate numerator. Use the same 120-frame clip on both
+players. After the shared session starts, run `make hardware-qa DURATION=12`
+and give its evidence directory and source rate to the checker. For example,
+
+```sh
+python3 dev/hardware/rate_markers.py check artifacts/pi-runs/hdmi-EXAMPLE 24000/1001
+```
+
+The checker reads seven binary bars in each recording. It counts transitions
+and wraps at the source rate, allowing repeated samples in the 60 fps USB
+stream. A gap can originate anywhere between playback and capture. These
+measurements cannot establish physical display skew.

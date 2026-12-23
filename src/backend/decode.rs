@@ -1,4 +1,5 @@
 use super::{Decoder, PlaybackBackend};
+use crate::rate::FrameRate;
 use crate::{clock::monotonic, media, protocol::Session};
 use anyhow::{Context, Result, bail, ensure};
 use gstreamer::{self as gst, prelude::*};
@@ -32,7 +33,7 @@ struct Stream {
     path: PathBuf,
     decoder: Decoder,
     frame_count: i64,
-    fps: u32,
+    fps: FrameRate,
     loop_number: i64,
     next_index: i64,
     first: Option<gst::Sample>,
@@ -85,7 +86,7 @@ impl GstDecode {
                 path: path.to_path_buf(),
                 decoder,
                 frame_count: 0,
-                fps: 0,
+                fps: FrameRate::THIRTY,
                 loop_number: 0,
                 next_index: 0,
                 first: None,
@@ -147,7 +148,7 @@ impl Stream {
     }
 
     fn seek_to(&mut self, loop_number: i64, target: i64) -> Result<()> {
-        let position = (target as u64 * 1_000_000_000).div_ceil(u64::from(self.fps));
+        let position = self.fps.seek_timestamp(target as u64);
         self.first = None;
         self.pipeline
             .seek_simple(
@@ -174,11 +175,11 @@ impl Stream {
         let (loop_number, index) = (absolute / self.frame_count, absolute % self.frame_count);
         // Seek on late joins and after stalls. During playback, skip at least
         // a full keyframe interval before flushing to avoid seeking backwards.
-        let fps = i64::from(self.fps);
+        let fps = i64::from(self.fps.one_second());
         if loop_number != self.loop_number {
             self.seek_to(loop_number, if index >= fps { index } else { 0 })?;
         } else if (self.next_index == 0 && index >= fps)
-            || index - self.next_index >= i64::from(media::MAX_KEYFRAME_INTERVAL)
+            || index - self.next_index >= i64::from(self.fps.max_gop())
         {
             self.seek_to(loop_number, index)?;
         }
@@ -356,7 +357,7 @@ mod tests {
         let session = Session {
             session_id: "slow-seek".into(),
             sequence: 1,
-            fps: 30,
+            fps: FrameRate::THIRTY,
             frames: 90,
             duration: 0.0,
             start: None,
@@ -393,7 +394,7 @@ mod tests {
         let session = Session {
             session_id: "late-join-decode".into(),
             sequence: 1,
-            fps: 30,
+            fps: FrameRate::THIRTY,
             frames: 90,
             duration: 0.0,
             start: None,

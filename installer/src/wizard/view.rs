@@ -153,7 +153,7 @@ impl Wizard {
                 Some(Video {
                     check: ClipCheck::Ready(clip),
                     ..
-                }) => Some(clip.frames),
+                }) => Some((clip.frames, clip.fps)),
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -205,11 +205,11 @@ impl Wizard {
                     .child(Checkbox::new("persistent").label("Keep up to 8 MiB of player logs on each SD card").checked(self.persistent)
                         .on_click(cx.listener(|wizard, enabled, _, cx| {wizard.persistent = *enabled; cx.notify();})))
                     .when(self.persistent,|view| view.child(muted(cx).child("Extra writes can affect playback timing and SD card wear.")))))
-            .when_some(matched, |view, frames| {
+            .when_some(matched, |view, (frames, fps)| {
                 view.child(muted(cx).child(if count == 1 {
-                    format!("{frames} frames at 30 fps")
+                    format!("{frames} frames at {fps} fps")
                 } else {
-                    format!("{frames} matching frames at 30 fps")
+                    format!("{frames} matching frames at {fps} fps")
                 }))
             })
             .children(

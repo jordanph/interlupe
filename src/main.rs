@@ -1,5 +1,6 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
+use video_sync::rate::FrameRate;
 use video_sync::{
     backend::Decoder,
     clock::monotonic,
@@ -34,8 +35,8 @@ enum Command {
         media: PathBuf,
         #[arg(long, value_enum)]
         decoder: Decoder,
-        #[arg(long, default_value_t = 30)]
-        fps: u32,
+        #[arg(long, default_value = "30")]
+        fps: FrameRate,
         #[arg(long)]
         frames: u32,
         /// Maximum scan time in seconds.
@@ -63,10 +64,7 @@ fn main() -> anyhow::Result<()> {
                 timeout.is_finite() && timeout > 0.0,
                 "timeout must be positive and finite"
             );
-            anyhow::ensure!(
-                fps == 30 && frames > 0,
-                "expected 30 fps and a positive frame count"
-            );
+            anyhow::ensure!(frames > 0, "expected a positive frame count");
             println!("Validating every frame in {}", media.display());
             let inspected = media::inspect(&media, monotonic() + timeout)?;
             inspected.check_decoder(decoder)?;

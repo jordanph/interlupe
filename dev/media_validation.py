@@ -15,8 +15,10 @@ def inspect(path):
         raise ValueError("expected a video stream containing frames")
     stream, frames = data["streams"][0], data["frames"]
     fps = Fraction(stream["avg_frame_rate"])
-    if stream["codec_name"] not in ("h264", "hevc") or fps != 30 or Fraction(stream["r_frame_rate"]) != fps:
-        raise ValueError("fixtures require H.264 or HEVC at constant 30 fps")
+    supported = (Fraction(24000, 1001), 24, 25, Fraction(30000, 1001), 30)
+    if (stream["codec_name"] not in ("h264", "hevc") or fps not in supported
+            or Fraction(stream["r_frame_rate"]) != fps):
+        raise ValueError("fixtures require H.264 or HEVC at constant 23.976, 24, 25, 29.97 or 30 fps")
     for index, frame in enumerate(frames):
         if frame["pict_type"] == "B":
             raise ValueError("initial fixtures must disable B frames")
@@ -25,7 +27,7 @@ def inspect(path):
     if not frames[0]["key_frame"]:
         raise ValueError("first frame must be a keyframe")
     keyframes = [i for i, frame in enumerate(frames) if frame["key_frame"]]
-    if any(end - start > 60 for start, end in zip(keyframes, keyframes[1:] + [len(frames)])):
-        raise ValueError("fixtures require a keyframe every 60 frames or less")
-    return dict(fps=int(fps), frames=len(frames), width=stream["width"],
+    if any(end - start > 2 * fps for start, end in zip(keyframes, keyframes[1:] + [len(frames)])):
+        raise ValueError(f"fixtures require a keyframe every {int(2 * fps)} frames or less")
+    return dict(fps=int(fps) if fps.denominator == 1 else str(fps), frames=len(frames), width=stream["width"],
                 height=stream["height"], keyframes=keyframes)

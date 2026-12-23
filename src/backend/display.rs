@@ -1,4 +1,5 @@
 use super::{Decoder, PlaybackBackend, decode::GstDecode};
+use crate::rate::FrameRate;
 use crate::{clock::monotonic, protocol::Session};
 use anyhow::{Context, Result, bail, ensure};
 use gstreamer::{self as gst, prelude::*};
@@ -41,7 +42,7 @@ pub struct GstDisplay {
     pipeline: gst::Pipeline,
     source: AppSrc,
     output: gst::Element,
-    fps: u32,
+    fps: FrameRate,
     previous: Option<i64>,
     submitted: u64,
 }
@@ -81,7 +82,7 @@ impl GstDisplay {
             pipeline,
             source,
             output,
-            fps: 0,
+            fps: FrameRate::THIRTY,
             previous: None,
             submitted: 0,
         })
@@ -108,16 +109,11 @@ impl PlaybackBackend for GstDisplay {
     fn prepare(&mut self, session: &Session, deadline: f64) -> Result<()> {
         let metadata = self.decode.validate_media(session, deadline)?;
         if self.output.has_property("force-modesetting") {
-            let target = format!("{},{}", metadata.width, metadata.height);
-            let already_sized = fs::read_to_string("/sys/class/graphics/fb0/virtual_size")
-                .is_ok_and(|size| size.trim() == target);
-            if !already_sized
-                && let Some(connector_id) = matching_hdmi_connector(
-                    Path::new("/sys/class/drm"),
-                    metadata.width,
-                    metadata.height,
-                )
-            {
+            if let Some(connector_id) = matching_hdmi_connector(
+                Path::new("/sys/class/drm"),
+                metadata.width,
+                metadata.height,
+            ) {
                 // Scan out a display-sized frame on the primary plane. The
                 // sink restores the previous mode when the pipeline closes.
                 self.output.set_property("connector-id", connector_id);
@@ -127,6 +123,8 @@ impl PlaybackBackend for GstDisplay {
                     json!({"event": "kms_matching_mode", "connector_id": connector_id,
                            "width": metadata.width, "height": metadata.height})
                 );
+            } else {
+                eprintln!("kms_refresh_fallback: no unambiguous HDMI mode for clip dimensions");
             }
         }
         // Open the DRM device before READY, with no frames queued or displayed.
@@ -158,7 +156,8 @@ impl PlaybackBackend for GstDisplay {
                 .map_err(|err| eprintln!("Cannot start HDMI audio: {err}"))
                 .ok();
         }
-        let caps = self.decode.caps()?;
+        let mut caps = self.decode.caps()?;
+        caps.make_mut().set("framerate", session.fps.caps_rate());
         ensure!(
             caps.can_intersect(&allowed),
             "decoded format is incompatible with display"
@@ -176,13 +175,11 @@ impl PlaybackBackend for GstDisplay {
         // Copy only buffer metadata: retain hardware surfaces without copying pixels.
         let mut buffer = super::sand::kms_buffer(&sample)?;
         let buffer_ref = buffer.get_mut().context("display buffer is not writable")?;
-        let pts = gst::ClockTime::from_nseconds(
-            ((absolute as u128 * 1_000_000_000) / u128::from(self.fps)) as u64,
-        );
+        let pts = gst::ClockTime::from_nseconds(self.fps.timestamp(absolute as u64));
         buffer_ref.set_pts(pts);
         buffer_ref.set_dts(None);
         buffer_ref.set_duration(gst::ClockTime::from_nseconds(
-            1_000_000_000 / u64::from(self.fps),
+            self.fps.timestamp(absolute as u64 + 1) - pts.nseconds(),
         ));
         if self
             .previous
@@ -307,7 +304,7 @@ mod tests {
         let session = Session {
             session_id: "incompatible-display".into(),
             sequence: 1,
-            fps: 30,
+            fps: FrameRate::THIRTY,
             frames: 90,
             duration: 3.0,
             start: None,
@@ -349,7 +346,7 @@ mod tests {
         let session = Session {
             session_id: "display-test".into(),
             sequence: 1,
-            fps: 30,
+            fps: FrameRate::THIRTY,
             frames: 90,
             duration: 9.0,
             start: None,

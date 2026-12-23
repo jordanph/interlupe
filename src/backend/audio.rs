@@ -1,6 +1,7 @@
 //! Audio follows submitted video frames, never the decoder's prefetched cursor.
 //! Use a separate demuxer so video key-unit seeks cannot flush audible samples.
 use crate::media::Audio;
+use crate::rate::FrameRate;
 use anyhow::{Context, Result, bail};
 use gstreamer::{self as gst, prelude::*};
 use std::{
@@ -19,7 +20,7 @@ pub(super) struct Output {
 }
 
 impl Output {
-    pub fn start(path: &Path, codec: Audio, count: u32, fps: u32) -> Result<Self> {
+    pub fn start(path: &Path, codec: Audio, count: u32, fps: FrameRate) -> Result<Self> {
         let path = path.to_owned();
         let (frames, rx) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
@@ -110,7 +111,7 @@ impl Track {
         Ok(ended)
     }
 
-    fn follow(&mut self, frame: i64, count: u32, fps: u32, sent: Instant) -> Result<()> {
+    fn follow(&mut self, frame: i64, count: u32, fps: FrameRate, sent: Instant) -> Result<()> {
         let count = i64::from(count);
         let cycle = frame / count;
         let previous = self.previous.replace(frame);
@@ -128,8 +129,7 @@ impl Track {
             return Ok(());
         }
         let target = gst::ClockTime::from_nseconds(
-            (frame % count) as u64 * 1_000_000_000 / u64::from(fps)
-                + now.duration_since(sent).as_nanos() as u64,
+            fps.timestamp((frame % count) as u64) + now.duration_since(sent).as_nanos() as u64,
         );
         let drifted = !restart
             && self
@@ -212,7 +212,9 @@ mod tests {
                 (63, 40, 500),
                 (96, 1150, 1600),
             ] {
-                track.follow(frame, 60, 30, Instant::now()).unwrap();
+                track
+                    .follow(frame, 60, FrameRate::THIRTY, Instant::now())
+                    .unwrap();
                 thread::sleep(Duration::from_millis(100));
                 assert!(!track.check_bus().unwrap());
                 let position = track
@@ -239,11 +241,17 @@ mod tests {
                 );
             }
             // Simulate audio ending before the final video frames.
-            track.follow(118, 60, 30, Instant::now()).unwrap();
+            track
+                .follow(118, 60, FrameRate::THIRTY, Instant::now())
+                .unwrap();
             thread::sleep(Duration::from_millis(350));
-            track.follow(119, 60, 30, Instant::now()).unwrap();
+            track
+                .follow(119, 60, FrameRate::THIRTY, Instant::now())
+                .unwrap();
             assert!(track.ended);
-            track.follow(120, 60, 30, Instant::now()).unwrap();
+            track
+                .follow(120, 60, FrameRate::THIRTY, Instant::now())
+                .unwrap();
             thread::sleep(Duration::from_millis(100));
             assert!(!track.ended && !track.check_bus().unwrap());
             assert!(

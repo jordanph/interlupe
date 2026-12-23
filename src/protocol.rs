@@ -1,3 +1,4 @@
+use crate::rate::FrameRate;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{BufRead, Write};
@@ -8,7 +9,7 @@ pub const MAX_MESSAGE: usize = 65_536;
 pub struct Session {
     pub session_id: String,
     pub sequence: u64,
-    pub fps: u32,
+    pub fps: FrameRate,
     pub frames: u32,
     pub duration: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -29,7 +30,7 @@ pub struct Request {
     pub action: Action,
     pub session_id: Option<String>,
     pub sequence: Option<u64>,
-    pub fps: Option<u32>,
+    pub fps: Option<FrameRate>,
     pub frames: Option<u32>,
 }
 

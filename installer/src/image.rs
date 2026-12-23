@@ -126,8 +126,12 @@ impl Base {
         })
     }
 
+    pub fn supports_rates(&mut self) -> Result<bool> {
+        Ok(self.system_label()? == *b"vs-rates-v1\0\0\0\0\0")
+    }
+
     pub fn supports_developer(&mut self) -> Result<bool> {
-        Ok(self.system_label()? == *b"vs-developer-v1\0")
+        Ok(self.supports_rates()? || self.system_label()? == *b"vs-developer-v1\0")
     }
 
     pub fn supports_private(&mut self) -> Result<bool> {
@@ -328,6 +332,29 @@ pub fn sha256(file: &File) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rates_label_preserves_older_features() -> Result<()> {
+        let mut base = Base {
+            file: tempfile::tempfile()?,
+            mbr: [0; 512],
+            data_start: 0,
+        };
+        for (label, rates) in [
+            (b"vs-developer-v1\0", false),
+            (b"vs-rates-v1\0\0\0\0\0", true),
+        ] {
+            base.file.seek(SeekFrom::Start(1024 + 120))?;
+            base.file.write_all(label)?;
+            assert_eq!(base.supports_rates()?, rates);
+            assert!(
+                base.supports_developer()?
+                    && base.supports_private()?
+                    && base.supports_ethernet()?
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn rejects_another_board_even_with_a_matching_checksum() -> Result<()> {

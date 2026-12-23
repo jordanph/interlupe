@@ -1,6 +1,7 @@
 #![cfg(feature = "gstreamer")]
 
 use std::path::Path;
+use video_sync::rate::FrameRate;
 use video_sync::{
     backend::{self, BackendKind, Decoder},
     clock::monotonic,
@@ -25,7 +26,7 @@ fn check_loops(path: &str, decoder: Decoder) {
     let session = Session {
         session_id: "decode-test".into(),
         sequence: 1,
-        fps: 30,
+        fps: FrameRate::THIRTY,
         frames: 90,
         duration: 9.0,
         start: None,
@@ -57,7 +58,7 @@ fn mismatched_media_never_finishes_preparing() {
     let session = Session {
         session_id: "mismatch".into(),
         sequence: 1,
-        fps: 30,
+        fps: FrameRate::THIRTY,
         frames: 180,
         duration: 6.0,
         start: None,
@@ -173,7 +174,7 @@ fn wrong_decoder_rejects_codec_before_preroll() {
     let session = Session {
         session_id: "codec-mismatch".into(),
         sequence: 1,
-        fps: 30,
+        fps: FrameRate::THIRTY,
         frames: 90,
         duration: 3.0,
         start: None,

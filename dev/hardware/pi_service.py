@@ -91,12 +91,12 @@ def main():
     parser.add_argument("--decoder", choices=("v4l2h264dec", "v4l2slh265dec", "avdec_h264", "avdec_h265"),
                         default="v4l2h264dec")
     parser.add_argument("--media", default="media/player-a.mp4")
-    parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument("--fps", choices=("24000/1001", "23.976", "24", "25", "30000/1001", "29.97", "30"), default="30")
     parser.add_argument("--frames", type=int, default=90)
     parser.add_argument("--output", type=Path, default=Path("artifacts/services"))
     args = parser.parse_args()
-    if args.fps <= 0 or args.frames <= 0:
-        parser.error("fps and frames must be positive")
+    if args.frames <= 0:
+        parser.error("frames must be positive")
     roles = ("coordinator", "player") if args.role == "both" else (args.role,)
     units = [f"video-sync-{role}.service" for role in roles]
     if args.action != "render":

@@ -18,6 +18,17 @@ class MediaTests(unittest.TestCase):
                 args=[], returncode=0, stdout=json.dumps(data))):
             return inspect("fixture.mp4")
 
+    def test_fractional_timestamps_and_keyframes(self):
+        data = self.fixture()
+        data["streams"][0].update(avg_frame_rate="24000/1001", r_frame_rate="24000/1001")
+        for i, frame in enumerate(data["frames"]):
+            frame.update(best_effort_timestamp_time=f"{i * 1001 / 24000:.6f}",
+                         key_frame=int(i % 47 == 0))
+        self.assertEqual(self.inspect_fixture(data)["fps"], "24000/1001")
+        data["frames"][47]["key_frame"] = 0
+        with self.assertRaisesRegex(ValueError, "every 47 frames"):
+            self.inspect_fixture(data)
+
     def test_valid_timestamp_rounding_and_frame_count(self):
         result = self.inspect_fixture(self.fixture())
         self.assertEqual(result["frames"], 90)

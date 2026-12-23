@@ -34,7 +34,7 @@ PATH="$(brew --prefix e2fsprogs)/sbin:$PATH" \
 
 ## Prepare a set of cards
 
-1. In **Players**, add 1–16 players. Give each player a name and an H.264 MP4. Clips may show different content. Each must use 8-bit 4:2:0 video, fit within 1920 × 1080, start at timestamp zero on a keyframe, and use constant 30 fps with B-frames disabled. Set the maximum keyframe interval to 60 frames (2 seconds) or less. All clips must have the same number of frames.
+1. In **Players**, add 1–16 players. Give each player a name and an H.264 MP4. Clips may show different content. Each must use 8-bit 4:2:0 video, fit within 1920 × 1080, start at timestamp zero on a keyframe, and use a constant 23.976, 24, 25, 29.97 or 30 fps with B-frames disabled. Keep keyframes at most two seconds apart (47, 48, 50, 59 or 60 frames respectively). All clips must have the same rate and frame count. Older player images support only 30 fps.
 2. [Developer Mode](../docs/developer-mode.md) enables SSH and the live monitor with existing Wi-Fi or Ethernet for a single player. Otherwise a single player skips **Network** and loops its video offline. For multiple players, **Private Wi-Fi** is the default. Enter the two-letter country code for the installation. The app generates a new WPA2 key for the batch. Use a current base image for every board. Keep the images private and write all cards from the same batch.
 
    With private Wi-Fi, the first player in the list has the shortest wait before hosting. Any player can host if started alone. No router, internet connection or Mac is needed during playback. Players continue looping locally through network loss and rejoin when a quorum can communicate. See [hardware checks](../image/README.md#private-wi-fi).

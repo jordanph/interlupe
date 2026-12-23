@@ -19,7 +19,8 @@ use Raspberry Pi OS and have no installer image.
 
 The MBR signature identifies the board. The installer checks the signature,
 partition layout and SHA-256 digest before use. The system label
-`vs-developer-v1` identifies images supporting [Developer Mode](developer-mode.md),
+`vs-rates-v1` adds five-rate playback and refresh selection to the features of
+`vs-developer-v1`. Both support [Developer Mode](developer-mode.md),
 private Wi-Fi and Ethernet. The earlier `vs-private-v1` label supports both
 network modes without the developer helpers.
 Older `vs-ethernet` images still support Ethernet.

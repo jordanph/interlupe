@@ -1,0 +1,73 @@
+Subject: [PATCH] kms: select progressive modes by exact video cadence
+
+--- a/sys/kms/gstkmssink.c
++++ b/sys/kms/gstkmssink.c
+@@ -731,13 +731,36 @@
+   self->allocator = gst_kms_allocator_new (self->fd);
+ }
+
++/* vrefresh is rounded to whole Hz. Use the pixel clock and blanking
++ * totals to distinguish 60 from 60000/1001. Allow 100 ppm for kHz rounding.
++ * Prefer double rate, then other multiples, then native rate. */
++static int
++video_sync_score (const drmModeModeInfo *m, int n, int d)
++{
++  double ratio;
++  int multiple;
++
++  if ((m->flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN)) ||
++      m->vscan > 1 || !m->htotal || !m->vtotal)
++    return 0;
++  if (n <= 0 || d <= 0)
++    return 1;
++  ratio = (1000.0 * m->clock * d) / ((double) m->htotal * m->vtotal * n);
++  if (ratio < 0.99 || ratio > 1000)
++    return 1;
++  multiple = (int) (ratio + 0.5);
++  if (ratio < multiple * 0.9999 || ratio > multiple * 1.0001)
++    return 1;
++  return multiple == 2 ? 4 : multiple > 2 ? 3 : 2;
++}
++
+ static gboolean
+ configure_mode_setting (GstKMSSink * self, GstVideoInfo * vinfo)
+ {
+   gboolean ret;
+   drmModeConnector *conn;
+   int err;
+-  gint i;
++  gint i, best = 0;
+   drmModeModeInfo *mode;
+   guint32 fb_id;
+   GstKMSMemory *kmsmem;
+@@ -763,14 +786,26 @@
+     goto connector_failed;
+
+   for (i = 0; i < conn->count_modes; i++) {
+-    if (conn->modes[i].vdisplay == GST_VIDEO_INFO_HEIGHT (vinfo) &&
+-        conn->modes[i].hdisplay == GST_VIDEO_INFO_WIDTH (vinfo)) {
+-      mode = &conn->modes[i];
+-      break;
++    drmModeModeInfo *candidate = &conn->modes[i];
++    gint score;
++
++    if (candidate->vdisplay != GST_VIDEO_INFO_HEIGHT (vinfo) ||
++        candidate->hdisplay != GST_VIDEO_INFO_WIDTH (vinfo))
++      continue;
++    score = video_sync_score (candidate, GST_VIDEO_INFO_FPS_N (vinfo),
++        GST_VIDEO_INFO_FPS_D (vinfo));
++    if (!mode || score > best) {
++      best = score;
++      mode = candidate;
+     }
+   }
+   if (!mode)
+     goto mode_failed;
++
++  g_printerr ("kms_refresh%s %dx%d clock_khz=%u totals=%ux%u source=%d/%d\n",
++      best < 2 ? "_fallback" : "", mode->hdisplay, mode->vdisplay,
++      mode->clock, mode->htotal, mode->vtotal,
++      GST_VIDEO_INFO_FPS_N (vinfo), GST_VIDEO_INFO_FPS_D (vinfo));
+
+   err = drmModeSetCrtc (self->fd, self->crtc_id, fb_id, 0, 0,
+       (uint32_t *) & self->conn_id, 1, mode);

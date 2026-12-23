@@ -51,3 +51,12 @@ class HDMIReportTests(unittest.TestCase):
         self.frames[0]["encoded"] = 0
         self.assertEqual(len(self.report(drops=1)["issues"]), 2)
         self.assertEqual(self.report(recording=False)["issues"], [])
+
+
+class RateMarkerTests(unittest.TestCase):
+    def test_sampling_repeats_and_wrap_are_allowed(self):
+        from dev.hardware.rate_markers import analyse as markers
+        self.assertTrue(markers([118, 118, 119, 119, 119, 0, 0, 1], 3)["passed"])
+        self.assertFalse(markers([118, 119, 0, 2], 4)["passed"])
+        self.assertFalse(markers([118, 119, 0, 1], 30)["passed"])
+        self.assertFalse(markers([0, 1, 2, 3], 3)["passed"])

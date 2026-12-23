@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 from pathlib import Path
+from fractions import Fraction
 import selectors
 import subprocess
 
@@ -14,9 +15,13 @@ def main():
     parser.add_argument("--media", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--duration", type=float, default=15)
+    parser.add_argument("--fps", choices=("24000/1001", "24", "25", "30000/1001", "30"), default="30")
+    parser.add_argument("--frames", type=int, default=90)
     parser.add_argument("--backend", choices=("gstreamer", "kms"), default="gstreamer")
     parser.add_argument("--decoder", choices=("v4l2h264dec", "v4l2slh265dec"), default="v4l2h264dec")
     args = parser.parse_args()
+    if args.frames <= 0:
+        parser.error("frames must be positive")
     if not math.isfinite(args.duration) or not 0 < args.duration <= 3600:
         parser.error("duration must be finite and between 0 and 3600 seconds")
     # A run directory is evidence: never replace an earlier run.
@@ -29,7 +34,7 @@ def main():
         with (args.output / "coordinator.log").open("w") as server_log:
             server = subprocess.Popen([
                 binary, "coordinator", "--listen", "127.0.0.1:0", "--nodes", "player-a",
-                "--duration", str(args.duration), "--frames", "90",
+                "--duration", str(args.duration), "--frames", str(args.frames), "--fps", args.fps,
             ], stdout=subprocess.PIPE, stderr=server_log, text=True)
             try:
                 with selectors.DefaultSelector() as selector:
@@ -68,11 +73,11 @@ def main():
         measurement = "kms_frame_submission" if args.backend == "kms" else "decoded_frame_delivery"
         if prepared[0]["measurement"] != measurement:
             raise RuntimeError("unexpected backend measurement")
-        expected = math.ceil(args.duration * 30)
+        expected = math.ceil(args.duration * Fraction(args.fps))
         result.update(
             expected_frames=expected, delivered_frames=len(frames),
             dropped_frames=sum(r["dropped"] for r in frames),
-            completed_loops=(indices[-1] + 1) // 90,
+            completed_loops=(indices[-1] + 1) // args.frames,
             maximum_delivery_error_ms=max(abs(r["error_ms"]) for r in frames),
             coverage=len(frames) / expected,
         )

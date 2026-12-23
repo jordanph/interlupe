@@ -1,3 +1,5 @@
+#[cfg(test)]
+use crate::rate::FrameRate;
 use crate::{
     backend::{self, BackendKind, Decoder},
     clock::{ClockEstimate, VirtualClock, election_time, monotonic},
@@ -710,7 +712,7 @@ mod tests {
         let local = Session {
             session_id: "local".into(),
             sequence: 1,
-            fps: 30,
+            fps: FrameRate::THIRTY,
             frames: 90,
             duration: 0.0,
             start: Some(2.0),
@@ -761,7 +763,7 @@ mod tests {
         let original = Session {
             session_id: "playing".into(),
             sequence: 1,
-            fps: 30,
+            fps: FrameRate::THIRTY,
             frames: 90,
             duration: 0.0,
             start: Some(monotonic() - 120.0),

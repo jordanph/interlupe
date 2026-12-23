@@ -14,10 +14,12 @@ Its built-in Wi-Fi lets players sync without extra network hardware.
    Choose **Private Wi-Fi** for router-free playback. One player hosts the
    network automatically. You can also use existing 2.4 GHz Wi-Fi or Ethernet.
    A Zero 2 W needs a supported USB adapter for Ethernet.
-2. Export one H.264 MP4 per display at constant 30 fps, up to 1920 × 1080,
+2. Export one H.264 MP4 per display at a constant 23.976, 24, 25, 29.97 or 30 fps,
+   up to 1920 × 1080,
    with 8-bit 4:2:0 video and no B-frames. Start on a keyframe at timestamp
-   zero and include a keyframe at least every 60 frames (2 seconds).
-   Give every video the same frame count. For HDMI sound, include one
+   zero and include a keyframe at least every two seconds.
+   The maximum group sizes in rate order are 47, 48, 50, 59 and 60 frames.
+   Give every video the same frame rate and frame count. For HDMI sound, include one
    mono or stereo AAC or MP3 track. Each Pi plays its own soundtrack.
    For a single sound source, export the other videos without audio.
 3. In Video Sync Installer, assign each player a name and video.

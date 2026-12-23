@@ -1,3 +1,4 @@
+use crate::rate::FrameRate;
 use crate::{
     clock::{election_time, monotonic},
     coordinator::{CoordinatorArgs, State},
@@ -38,7 +39,7 @@ fn campaign_delay() -> f64 {
 #[serde(default, deny_unknown_fields)]
 struct Config {
     peers: BTreeMap<String, String>,
-    fps: u32,
+    fps: FrameRate,
     frames: u32,
     duration: f64,
     lead: f64,
@@ -49,7 +50,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             peers: BTreeMap::new(),
-            fps: 30,
+            fps: FrameRate::THIRTY,
             frames: 90,
             duration: 0.0,
             lead: 3.0,

@@ -274,6 +274,7 @@ impl Wizard {
                     return Some("Wait for video checks to finish.".into());
                 }
                 let mut frames = None;
+                let mut rate = None;
                 for player in &self.players {
                     let Some(Video {
                         check: ClipCheck::Ready(clip),
@@ -282,6 +283,11 @@ impl Wizard {
                     else {
                         return Some("Choose a compatible video for each player.".into());
                     };
+                    if *rate.get_or_insert(clip.fps) != clip.fps {
+                        return Some(
+                            "Frame rates differ. Choose videos with the same frame rate.".into(),
+                        );
+                    }
                     if *frames.get_or_insert(clip.frames) != clip.frames {
                         return Some(
                             "Frame counts differ. Choose videos with the same number of frames."

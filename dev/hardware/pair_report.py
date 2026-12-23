@@ -6,6 +6,7 @@ slewing <=1000 ppm. This is not an independent physical clock calibration.
 import bisect
 import json
 import math
+from fractions import Fraction
 from pathlib import Path
 
 from dev.simulation.report import stats
@@ -92,7 +93,7 @@ def analyze(paths, threshold_ms=33, min_coverage=.99):
             if node in result["nodes"]:
                 raise ValueError("duplicate node")
             configs.append(config)
-            expected = math.ceil(config["duration"] * config["fps"])
+            expected = math.ceil(config["duration"] * Fraction(config["fps"]))
             if expected <= 0 or config["frames"] <= 0 or complete[0]["total_frames"] != expected:
                 raise ValueError("invalid session frame count")
             frames = [r for r in records if r["event"] == "frame"]

@@ -237,13 +237,24 @@ pass the media path, decoder and expected frame count directly:
 video-sync validate-media --media media/player-a.mp4 --decoder v4l2h264dec --frames 90
 ```
 
+Use `--fps 24000/1001`, `24`, `25`, `30000/1001` or `30` (default).
+The CLI also accepts 23.976 and 29.97. Cluster and session JSON encode
+whole rates as numbers and fractional rates as strings such as `"30000/1001"`.
+The installer checks all clips against the same rate and frame count.
+
+The Zero 2 W image patches kmssink to compare pixel clocks and totals on
+matching HDMI modes. It prefers progressive double rate, then other integer
+multiples, then native rate. If none match, it logs `kms_refresh_fallback`
+and preserves the media timeline. USB capture rate is independent of HDMI
+scanout. A 60 fps recording alone cannot confirm the selected mode.
+
 The install check uses ffprobe to validate the codec, frame count, first keyframe,
-a maximum of 60 frames per keyframe group (including the final group),
-absence of B-frames and every 30 fps timestamp. At startup the player probes just
+a maximum of two seconds per keyframe group (including the final group),
+absence of B-frames and each timestamp at the selected rate. At startup the player probes just
 the stream metadata, checks compatibility with the decoder and session, and
 prerolls the first frame before sending READY. Each decoded sample is still
 checked against the expected frame index during playback. If the decoder falls
-60 or more frames behind within a loop, it seeks to the preceding keyframe
+a full keyframe interval behind within a loop, it seeks to the preceding keyframe
 and decodes forward to the requested frame.
 
 The [appsink](https://gstreamer.freedesktop.org/documentation/app/appsink.html)

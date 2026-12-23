@@ -36,6 +36,14 @@ export BR2_DL_DIR="$work/dl"
 build=(make -C "$buildroot" "O=$output" "BR2_EXTERNAL=$project/image")
 "${build[@]}" "video_sync_${board}_defconfig"
 if [[ $action != config ]]; then
+    # Buildroot caches applied patches across incremental builds.
+    patch="$project/image/patches/gst1-plugins-bad/0001-kms-match-refresh.patch"
+    for source in "$output"/build/gst1-plugins-bad-*/sys/kms/gstkmssink.c; do
+        if [[ -f $source && ( $action == all || $action == gst1-plugins-bad ) ]] &&
+           ! patch -Rfs --dry-run "$source" < "$patch" >/dev/null; then
+            "${build[@]}" gst1-plugins-bad-dirclean
+        fi
+    done
     # Old video-only volumes have stamped builds without ALSA or audio codecs.
     if [[ $action == all && -x $output/target/usr/bin/ffprobe &&
           ! -f $output/target/usr/lib/gstreamer-1.0/libgstalsa.so ]]; then

@@ -5,6 +5,7 @@ use std::{
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
+use video_sync::rate::FrameRate;
 
 use anyhow::{Context, Result, ensure};
 use pbkdf2::pbkdf2_hmac;
@@ -89,7 +90,7 @@ pub struct Wifi {
 pub struct Clip {
     path: PathBuf,
     sha256: String,
-    pub fps: u32,
+    pub fps: FrameRate,
     pub frames: u32,
     pub width: u32,
     pub height: u32,
@@ -99,7 +100,7 @@ pub struct ExportResult {
     pub access: Option<Access>,
     pub directory: PathBuf,
     pub frames: u32,
-    pub fps: u32,
+    pub fps: FrameRate,
     pub images: Vec<ExportedImage>,
 }
 
@@ -230,6 +231,7 @@ pub struct Batch {
     private: Option<String>,
     ethernet: bool,
     ext4: Ext4,
+    fps: FrameRate,
     frames: u32,
 }
 
@@ -295,6 +297,7 @@ pub fn prepare(
     };
     let first_player = &request.players[0];
     let frames = first_player.video.frames;
+    let fps = first_player.video.fps;
     let mut names = BTreeSet::new();
     for player in &request.players {
         ensure!(
@@ -306,6 +309,13 @@ pub fn prepare(
             player.video.path.is_file(),
             "choose a local MP4 for {}",
             player.name
+        );
+        ensure!(
+            player.video.fps == fps,
+            "{} uses {} fps. All videos must match {} at {fps} fps.",
+            player.name,
+            player.video.fps,
+            first_player.name
         );
         ensure!(
             player.video.frames == frames,
@@ -327,6 +337,10 @@ pub fn prepare(
         let mut base = source
             .open(board)
             .with_context(|| format!("check {} base image", board.label()))?;
+        ensure!(
+            fps == FrameRate::THIRTY || base.supports_rates()?,
+            "This player image only supports 30 fps. Choose a newer image for {fps} fps."
+        );
         ensure!(
             !ethernet || base.supports_ethernet()?,
             "rebuild the {} base image for Ethernet support",
@@ -363,7 +377,7 @@ pub fn prepare(
         .collect();
     let cluster = serde_json::to_vec_pretty(&serde_json::json!({
         "peers": peers,
-        "fps": 30,
+        "fps": fps,
         "frames": frames,
         "duration": 0,
         "lead": 3
@@ -413,6 +427,7 @@ pub fn prepare(
             ethernet,
             ext4,
             frames,
+            fps,
             suffix: suffix.into(),
         },
         bases,
@@ -549,7 +564,7 @@ pub fn export(
         access: batch.access,
         directory,
         frames,
-        fps: 30,
+        fps: batch.fps,
         images,
     })
 }
@@ -593,6 +608,66 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires VIDEO_SYNC_TEST_BASE, VIDEO_SYNC_RATE_CLIPS, ffprobe and ext4 tools"]
+    fn provision_all_rates() -> Result<()> {
+        let clips = fixture_base("VIDEO_SYNC_RATE_CLIPS")?;
+        let base = image::Source::Local(fixture_base("VIDEO_SYNC_TEST_BASE")?);
+        for (stem, fps) in ["24000", "24", "25", "30000", "30"]
+            .into_iter()
+            .zip(FrameRate::SUPPORTED)
+        {
+            let video = inspect_clip(&clips.join(format!("{stem}.mp4")), |_| {})?;
+            assert_eq!(video.fps, fps);
+            let request = ExportRequest {
+                players: vec![Player {
+                    name: "screen".into(),
+                    board: Board::Zero2w,
+                    video,
+                }],
+                base_images: BTreeMap::from([(Board::Zero2w, base.clone())]),
+                network: Network::Offline,
+                developer: None,
+            };
+            let (batch, _) = prepare(request, &|_| {})?;
+            let config: serde_json::Value = serde_json::from_slice(&batch.cluster)?;
+            assert_eq!(config["fps"], serde_json::json!(fps));
+            assert_eq!(config["frames"], 120);
+            let workspace = tempfile::tempdir()?;
+            batch.data(&batch.images[0], &workspace, &|_| {})?;
+            assert_eq!(
+                fs::read(workspace.path().join("screen/cluster.json"))?,
+                batch.cluster
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reject_equal_counts_at_different_rates_before_export() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let player = |name: &str, fps: &str| Player {
+            name: name.into(),
+            board: Board::Zero2w,
+            video: Clip {
+                path: file.path().into(),
+                sha256: String::new(),
+                fps: fps.parse().unwrap(),
+                frames: 120,
+                width: 1920,
+                height: 1080,
+            },
+        };
+        let request = ExportRequest {
+            players: vec![player("one", "24"), player("two", "24000/1001")],
+            base_images: BTreeMap::new(),
+            developer: None,
+            network: Network::Ethernet,
+        };
+        let err = prepare(request, &|_| {}).err().unwrap();
+        assert!(err.to_string().contains("23.976 fps"));
+    }
+
+    #[test]
     fn copy_rejects_a_video_changed_since_validation() -> Result<()> {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("source.mp4");
@@ -601,7 +676,7 @@ mod tests {
         let clip = Clip {
             sha256: image::sha256(&File::open(&path)?)?,
             path,
-            fps: 30,
+            fps: FrameRate::THIRTY,
             frames: 90,
             width: 1280,
             height: 720,
@@ -775,7 +850,7 @@ mod tests {
 
         assert_eq!(
             (result.frames, result.fps, result.images.len()),
-            (90, 30, boards.len())
+            (90, FrameRate::THIRTY, boards.len())
         );
         let debugfs = image::find_tool("debugfs", "brew install e2fsprogs")?;
         let mut configs = Vec::new();

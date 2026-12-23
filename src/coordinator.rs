@@ -1,3 +1,4 @@
+use crate::rate::FrameRate;
 use crate::{
     clock::monotonic,
     protocol::{Action, Reply, Request, Session, read_message, write_message},
@@ -20,8 +21,8 @@ pub struct CoordinatorArgs {
     pub listen: String,
     #[arg(long, value_delimiter = ',', default_value = "player-a,player-b")]
     pub nodes: Vec<String>,
-    #[arg(long, default_value_t = 30)]
-    pub fps: u32,
+    #[arg(long, default_value = "30")]
+    pub fps: FrameRate,
     #[arg(long, default_value_t = 90)]
     pub frames: u32,
     #[arg(long, default_value_t = 15.0)]
@@ -47,10 +48,7 @@ pub struct State {
 
 impl State {
     pub fn new(args: &CoordinatorArgs) -> Result<Self> {
-        ensure!(
-            args.fps > 0 && args.frames > 0,
-            "fps and frames must be positive"
-        );
+        ensure!(args.frames > 0, "frames must be positive");
         ensure!(
             args.duration.is_finite()
                 && args.duration >= 0.0
@@ -185,7 +183,7 @@ mod tests {
         State::new(&CoordinatorArgs {
             listen: "127.0.0.1:0".into(),
             nodes: vec!["a".into(), "b".into()],
-            fps: 30,
+            fps: FrameRate::THIRTY,
             frames: 90,
             duration: 15.0,
             renew: false,
