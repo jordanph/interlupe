@@ -6,6 +6,8 @@ use clap::ValueEnum;
 use crate::protocol::Session;
 
 #[cfg(feature = "gstreamer")]
+mod audio;
+#[cfg(feature = "gstreamer")]
 mod decode;
 #[cfg(feature = "gstreamer")]
 mod display;

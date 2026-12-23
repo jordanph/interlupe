@@ -1,1 +1,1 @@
-player 1200 player 1200 * /data/media /bin/sh video Video sync player
+player 1200 player 1200 * /data/media /bin/sh video,audio Video sync player

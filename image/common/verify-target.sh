@@ -37,6 +37,12 @@ for path in \
     /usr/lib/gstreamer-1.0/libgstisomp4.so \
     /usr/lib/gstreamer-1.0/libgstvideoparsersbad.so \
     /usr/lib/gstreamer-1.0/libgstvideo4linux2.so \
+    /usr/share/alsa/alsa.conf /usr/share/alsa/cards/vc4-hdmi.conf /usr/share/alsa/pcm/hdmi.conf \
+    /usr/lib/gstreamer-1.0/libgstalsa.so \
+    /usr/lib/gstreamer-1.0/libgstaudioconvert.so \
+    /usr/lib/gstreamer-1.0/libgstaudioresample.so \
+    /usr/lib/gstreamer-1.0/libgstaudioparsers.so \
+    /usr/lib/gstreamer-1.0/libgstlibav.so \
     /usr/lib/gstreamer-1.0/libgstkms.so; do
     if [ ! -e "$target$path" ]; then
         echo "Missing $board runtime file: $path" >&2
@@ -55,7 +61,7 @@ readelf -l "$target/usr/bin/video-sync" |
     grep -Fq 'Requesting program interpreter: /lib/ld-linux-armhf.so.3'
 
 # The decoder and network drivers must be available to coldplug.
-for module in bcm2835-codec brcmfmac vc4 r8152 asix ax88179_178a; do
+for module in snd-soc-hdmi-codec bcm2835-codec brcmfmac vc4 r8152 asix ax88179_178a; do
     if ! find "$target/lib/modules" -name "$module.ko*" -print -quit | grep -q .; then
         echo "Missing $board kernel module: $module" >&2
         exit 1

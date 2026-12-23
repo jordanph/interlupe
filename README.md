@@ -17,7 +17,9 @@ Its built-in Wi-Fi lets players sync without extra network hardware.
 2. Export one H.264 MP4 per display at constant 30 fps, up to 1920 × 1080,
    with 8-bit 4:2:0 video and no B-frames. Start on a keyframe at timestamp
    zero and include a keyframe at least every 60 frames (2 seconds).
-   Give every video the same frame count.
+   Give every video the same frame count. For HDMI sound, include one
+   mono or stereo AAC or MP3 track. Each Pi plays its own soundtrack.
+   For a single sound source, export the other videos without audio.
 3. In Video Sync Installer, assign each player a name and video.
    Configure the network, then choose direct card writing or image export.
    A download-enabled build fetches and verifies the software

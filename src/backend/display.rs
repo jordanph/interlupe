@@ -4,7 +4,10 @@ use anyhow::{Context, Result, bail, ensure};
 use gstreamer::{self as gst, prelude::*};
 use gstreamer_app::AppSrc;
 use serde_json::json;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 fn matching_hdmi_connector(drm: &Path, width: u32, height: u32) -> Option<i32> {
     let mut connected = fs::read_dir(drm).ok()?.flatten().filter(|entry| {
@@ -32,6 +35,8 @@ fn matching_hdmi_connector(drm: &Path, width: u32, height: u32) -> Option<i32> {
 /// The application selects frames; the sink handles KMS/vblank output.
 /// Submission timestamps are not DRM page-flip or photon timestamps.
 pub struct GstDisplay {
+    audio: Option<super::audio::Output>,
+    audio_path: Option<PathBuf>,
     decode: GstDecode,
     pipeline: gst::Pipeline,
     source: AppSrc,
@@ -43,7 +48,14 @@ pub struct GstDisplay {
 
 impl GstDisplay {
     pub fn new(path: &Path, decoder: Decoder) -> Result<Self> {
-        Self::with_sink(path, decoder, "kmssink show-preroll-frame=false")
+        let mut display = Self::with_sink(path, decoder, "kmssink show-preroll-frame=false")?;
+        if matches!(decoder, Decoder::V4l2)
+            && fs::read_to_string("/proc/device-tree/model")
+                .is_ok_and(|model| model.starts_with("Raspberry Pi Zero 2 W"))
+        {
+            display.audio_path = Some(path.to_owned());
+        }
+        Ok(display)
     }
 
     fn with_sink(path: &Path, decoder: Decoder, sink: &str) -> Result<Self> {
@@ -63,6 +75,8 @@ impl GstDisplay {
             .by_name("display_output")
             .context("missing display sink")?;
         Ok(Self {
+            audio: None,
+            audio_path: None,
             decode,
             pipeline,
             source,
@@ -139,6 +153,11 @@ impl PlaybackBackend for GstDisplay {
         self.decode.set_output_caps(&allowed, source_pad)?;
         self.decode.preroll(&metadata, deadline)?;
         self.fps = session.fps;
+        if let (Some(path), Some(codec)) = (&self.audio_path, metadata.audio) {
+            self.audio = super::audio::Output::start(path, codec, session.frames, session.fps)
+                .map_err(|err| eprintln!("Cannot start HDMI audio: {err}"))
+                .ok();
+        }
         let caps = self.decode.caps()?;
         ensure!(
             caps.can_intersect(&allowed),
@@ -181,6 +200,9 @@ impl PlaybackBackend for GstDisplay {
         self.source
             .push_buffer(buffer)
             .context("submit KMS frame")?;
+        if let Some(audio) = &self.audio {
+            audio.submit(absolute);
+        }
         self.submitted += 1;
         self.previous = Some(absolute);
         self.check_error()
@@ -192,6 +214,7 @@ impl PlaybackBackend for GstDisplay {
 
     fn finish(&mut self) -> Result<Option<serde_json::Value>> {
         self.check_error()?;
+        self.audio.take();
         self.decode.finish()?;
         self.source.end_of_stream().context("finish KMS output")?;
         let message = self

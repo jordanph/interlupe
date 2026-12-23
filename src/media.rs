@@ -15,8 +15,15 @@ use crate::{backend::Decoder, clock::monotonic, protocol::Session};
 /// Bound the amount of sequential decoding after a key-unit seek at 30 fps.
 pub(crate) const MAX_KEYFRAME_INTERVAL: u32 = 60;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Audio {
+    Aac,
+    Mp3,
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Media {
+    pub audio: Option<Audio>,
     pub codec: String,
     pub fps: u32,
     pub frames: u32,
@@ -94,6 +101,7 @@ impl Probe {
 impl Stream {
     fn media(&self, frames: u32, keyframes: Vec<u32>) -> Media {
         Media {
+            audio: None,
             codec: self.codec_name.clone(),
             fps: 30,
             frames,
@@ -146,8 +154,43 @@ fn validate_frames(probe: &Probe) -> Result<Media> {
     Ok(stream.media(frames, keyframes))
 }
 
+// The inexpensive index probe includes audio. Keep the full frame scan
+// video-only so audio timestamps never enter the video frame count.
+fn stream_metadata(bytes: &[u8]) -> Result<(Stream, Result<Option<Audio>>)> {
+    let data: serde_json::Value =
+        serde_json::from_slice(bytes).context("invalid ffprobe output")?;
+    let streams = data["streams"].as_array().context("missing streams")?;
+    let video = streams
+        .iter()
+        .find(|s| s["codec_type"] == "video")
+        .context("expected a video stream")?;
+    let stream = serde_json::from_value(video.clone())?;
+    let mut tracks = streams.iter().filter(|s| s["codec_type"] == "audio");
+    let audio = tracks
+        .next()
+        .map(|track| {
+            ensure!(tracks.next().is_none(), "export only one audio track");
+            ensure!(
+                matches!(track["channels"].as_u64(), Some(1 | 2)),
+                "export mono or stereo audio"
+            );
+            match track["codec_name"].as_str() {
+                Some("aac") => Ok(Audio::Aac),
+                Some("mp3") => Ok(Audio::Mp3),
+                _ => anyhow::bail!("export AAC or MP3 audio, or remove the audio track"),
+            }
+        })
+        .transpose();
+    Ok((stream, audio))
+}
+
 fn parse_stream_probe(bytes: &[u8], session_frames: u32) -> Result<Media> {
-    let probe: Probe = serde_json::from_slice(bytes).context("invalid ffprobe output")?;
+    let (video, audio) = stream_metadata(bytes)?;
+    let probe = Probe {
+        streams: vec![video],
+        frames: vec![],
+        format: None,
+    };
     let stream = probe.stream()?;
     // Fragmented MP4 can omit the index count. Installation checks the actual
     // frame count, and playback uses the session count for that file.
@@ -155,7 +198,12 @@ fn parse_stream_probe(bytes: &[u8], session_frames: u32) -> Result<Media> {
         None | Some("N/A") => session_frames,
         Some(frames) => frames.parse().context("invalid video frame count")?,
     };
-    Ok(stream.media(frames, Vec::new()))
+    let mut media = stream.media(frames, Vec::new());
+    media.audio = audio.unwrap_or_else(|error| {
+        eprintln!("Audio disabled: {error}");
+        None
+    });
+    Ok(media)
 }
 
 impl Media {
@@ -191,6 +239,8 @@ pub fn inspect(path: &Path, deadline: f64) -> Result<Media> {
         deadline,
         false,
         &[
+            "-select_streams",
+            "v:0",
             "-show_frames",
             "-show_entries",
             "stream=codec_name,width,height,avg_frame_rate,r_frame_rate:frame=best_effort_timestamp_time,key_frame,pict_type",
@@ -201,7 +251,7 @@ pub fn inspect(path: &Path, deadline: f64) -> Result<Media> {
 
 /// Validate a clip against the Zero 2 W installation profile.
 pub fn inspect_zero2w(ffprobe: &Path, path: &Path, deadline: f64) -> Result<Media> {
-    inspect_installation_clip(ffprobe, path, deadline, None)
+    inspect_zero2w_with_progress(ffprobe, path, deadline, |_| {})
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -217,23 +267,17 @@ pub fn inspect_zero2w_with_progress(
     deadline: f64,
     mut report: impl FnMut(FrameScanProgress) + Send + 'static,
 ) -> Result<Media> {
-    let indexed_frames = probe(
-        ffprobe,
-        path,
-        deadline,
-        false,
-        &["-show_entries", "stream=nb_frames"],
-        None,
-    )
-    .ok()
-    .and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
-    .and_then(|data| data["streams"][0]["nb_frames"].as_str()?.parse().ok())
-    .filter(|count| *count > 0);
+    let (video, audio) = stream_metadata(&index_probe(ffprobe, path, deadline)?)?;
+    let audio = audio?;
+    let indexed_frames = video
+        .nb_frames
+        .and_then(|count| count.parse().ok())
+        .filter(|count| *count > 0);
     report(FrameScanProgress {
         frames_scanned: 0,
         indexed_frames,
     });
-    inspect_installation_clip(
+    let mut media = inspect_installation_clip(
         ffprobe,
         path,
         deadline,
@@ -243,7 +287,9 @@ pub fn inspect_zero2w_with_progress(
                 indexed_frames,
             });
         })),
-    )
+    )?;
+    media.audio = audio;
+    Ok(media)
 }
 
 type ReportFrames = Box<dyn FnMut(usize) + Send>;
@@ -260,6 +306,8 @@ fn inspect_installation_clip(
         deadline,
         true,
         &[
+            "-select_streams",
+            "v:0",
             "-show_frames",
             "-show_format",
             "-show_entries",
@@ -294,18 +342,22 @@ fn inspect_installation_clip(
 /// Get the dimensions and timing metadata without a frame-by-frame scan.
 pub fn read_stream(path: &Path, deadline: f64, session_frames: u32) -> Result<Media> {
     parse_stream_probe(
-        &probe(
-            Path::new("ffprobe"),
-            path,
-            deadline,
-            false,
-            &[
-                "-show_entries",
-                "stream=codec_name,width,height,avg_frame_rate,r_frame_rate,nb_frames",
-            ],
-            None,
-        )?,
+        &index_probe(Path::new("ffprobe"), path, deadline)?,
         session_frames,
+    )
+}
+
+fn index_probe(ffprobe: &Path, path: &Path, deadline: f64) -> Result<Vec<u8>> {
+    probe(
+        ffprobe,
+        path,
+        deadline,
+        false,
+        &[
+            "-show_entries",
+            "stream=codec_type,codec_name,channels,width,height,avg_frame_rate,r_frame_rate,nb_frames",
+        ],
+        None,
     )
 }
 
@@ -320,7 +372,7 @@ fn probe(
 ) -> Result<Vec<u8>> {
     ensure!(monotonic() < deadline, "media validation startup timeout");
     let mut child = Command::new(ffprobe)
-        .args(["-v", "error", "-select_streams", "v:0", "-show_streams"])
+        .args(["-v", "error", "-show_streams"])
         .args(options)
         .args(["-of", "json", "-i"])
         .arg(path)
@@ -455,13 +507,43 @@ mod tests {
 
     #[test]
     fn startup_reads_stream_metadata_without_frame_entries() {
-        let data = json!({"streams": [{"codec_name": "h264", "width": 1920, "height": 1080,
+        let data = json!({"streams": [{"codec_type":"video","codec_name": "h264", "width": 1920, "height": 1080,
             "avg_frame_rate": "30/1", "r_frame_rate": "30/1", "nb_frames": "19036"}]});
         let bytes = serde_json::to_vec(&data).unwrap();
         let media = parse_stream_probe(&bytes, 90).unwrap();
         assert_eq!(media.frames, 19036);
         assert!(media.check_timing(30, 90).is_err());
         assert!(parse_probe(&bytes).is_err());
+    }
+
+    #[test]
+    fn optional_audio_is_checked_independently_of_video() {
+        let video = json!({"codec_type":"video","codec_name":"h264","width":1280,"height":720,
+            "avg_frame_rate":"30/1","r_frame_rate":"30/1"});
+        let aac = json!({"codec_type":"audio","codec_name":"aac","channels":2});
+        for (tracks, expected) in [
+            (json!([video]), Ok(None)),
+            (json!([aac, video]), Ok(Some(Audio::Aac))),
+            (
+                json!([video, {"codec_type":"audio","codec_name":"mp3","channels":1}]),
+                Ok(Some(Audio::Mp3)),
+            ),
+            (json!([video, aac, aac]), Err(())),
+            (
+                json!([video, {"codec_type":"audio","codec_name":"aac","channels":6}]),
+                Err(()),
+            ),
+            (
+                json!([video, {"codec_type":"audio","codec_name":"ac3","channels":2}]),
+                Err(()),
+            ),
+        ] {
+            let bytes = serde_json::to_vec(&json!({"streams":tracks})).unwrap();
+            assert_eq!(stream_metadata(&bytes).unwrap().1.map_err(|_| ()), expected);
+            let media = parse_stream_probe(&bytes, 90).unwrap();
+            assert_eq!(media.frames, 90);
+            assert_eq!(media.audio, expected.unwrap_or(None));
+        }
     }
 
     #[test]

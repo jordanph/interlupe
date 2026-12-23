@@ -34,6 +34,11 @@ Older `vs-ethernet` images still support Ethernet.
   Hardware playback uses `v4l2h264dec` and `kmssink`. Keep the plugin
   scanner and its runtime dependencies. The installer scans the full clip,
   and the player still needs `ffprobe` for startup metadata.
+- HDMI audio needs the VC4 HDMI codec module, the ALSA card and PCM
+  configuration, and membership of the player account in the audio group.
+  Keep the GStreamer audio parsers, libav AAC and MP3 decoders, audio
+  converter, resampler and ALSA sink. Older images lack these dependencies.
+  Updating the player binary alone will leave them silent.
 - BusyBox init supervises Wi-Fi, DHCP, SSH and the player. Avahi and NSS
   resolve local names. SSH needs provisioned public keys. The unprivileged
   player reads media and cluster settings from `/data` and stores election

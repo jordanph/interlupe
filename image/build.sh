@@ -36,6 +36,11 @@ export BR2_DL_DIR="$work/dl"
 build=(make -C "$buildroot" "O=$output" "BR2_EXTERNAL=$project/image")
 "${build[@]}" "video_sync_${board}_defconfig"
 if [[ $action != config ]]; then
+    # Old video-only volumes have stamped builds without ALSA or audio codecs.
+    if [[ $action == all && -x $output/target/usr/bin/ffprobe &&
+          ! -f $output/target/usr/lib/gstreamer-1.0/libgstalsa.so ]]; then
+        "${build[@]}" ffmpeg-dirclean gst1-plugins-base-dirclean gst1-plugins-good-dirclean
+    fi
     # Existing volumes may have a stamped client-only supplicant. Buildroot
     # does not invalidate it when the control interface is newly enabled.
     if [[ $action == all && -x $output/target/usr/sbin/wpa_supplicant &&

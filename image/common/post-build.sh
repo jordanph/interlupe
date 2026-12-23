@@ -16,6 +16,8 @@ for plugin in "$target/usr/lib/gstreamer-1.0/"*.so; do
     case ${plugin##*/} in
         libgstcoreelements.so|libgstapp.so|libgstisomp4.so|libgstvideoparsersbad.so|libgstvideo4linux2.so|libgstkms.so)
             ;;
+        libgstalsa.so|libgstaudioconvert.so|libgstaudioresample.so|libgstaudioparsers.so|libgstlibav.so)
+            ;;
         *)
             rm -f "$plugin"
             ;;

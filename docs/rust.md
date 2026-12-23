@@ -262,3 +262,26 @@ The checked-in `Cargo.lock` fixes application dependencies. Standard build/run
 commands follow the [Cargo guide](https://doc.rust-lang.org/cargo/guide/creating-a-new-project.html).
 
 [Earlier test results](archive/rust-results.md)
+
+## Zero 2 W HDMI audio
+
+With KMS and `v4l2h264dec`, the Zero 2 W plays a single embedded AAC or
+MP3 track through `hdmi:CARD=vc4hdmi,DEV=0` at 48 kHz, stereo PCM. The
+installer checks audio metadata while reading the video index. Silent MP4s
+skip audio setup entirely. Audio device or decoder errors go to stderr and
+leave video running.
+
+The audio worker opens its own MP4 demuxer so video prefetch cannot seek
+the soundtrack early. It prerolls silently, follows submitted video frames
+and seeks on a late start or loop change. It checks playback position every
+250 ms and on skipped frames, seeking again for drift over 80 ms. These
+are software correction thresholds. Output latency depends on the display.
+A flush at the loop boundary can produce a brief gap. Use a single audio
+source for speakers in the same space.
+
+Run `make rust-decode` for generated AAC and MP3 tests with a simulated sink.
+For physical verification, connect an HDMI display with speakers before boot.
+Use a clip with a flash and a simultaneous tone near each end. Check cold
+start, several loop boundaries and a late join. Confirm the video keeps
+playing with a silent clip and with an HDMI display without speakers.
+Measure the flash and tone at the display before claiming lip sync.
