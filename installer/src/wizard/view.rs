@@ -127,21 +127,43 @@ impl Wizard {
                         Button::new(("setup-step", step as usize))
                             .label(step.label())
                             .w_full()
-                            .when(step == self.step, |button| button.primary())
-                            .when(step != self.step, |button| button.ghost())
+                            .when(step == self.step && !self.dashboard.open, |button| {
+                                button.primary()
+                            })
+                            .when(step != self.step || self.dashboard.open, |button| {
+                                button.ghost()
+                            })
                             .disabled(self.busy() || (step != self.step && step > limit))
                             .on_click(cx.listener(move |wizard, _, window, cx| {
+                                wizard.close_dashboard(cx);
                                 wizard.navigate(step, window, cx);
                             }))
                     })),
             )
+            .child(div().flex_1())
             .child(
-                Button::new("monitor")
-                    .outline()
-                    .label("Live monitor")
+                Button::new("dashboard")
+                    .label("Dashboard")
+                    .w_full()
+                    .map(|b| {
+                        if self.dashboard.open {
+                            b.primary()
+                        } else {
+                            b.outline()
+                        }
+                    })
                     .disabled(self.busy())
-                    .on_click(cx.listener(|wizard, _, window, cx| wizard.open_monitor(window, cx))),
+                    .on_click(cx.listener(|w, _, window, cx| w.show_dashboard(window, cx))),
             )
+    }
+    pub(super) fn legacy_button(&self, cx: &Context<Self>) -> Div {
+        div().child(
+            Button::new("monitor")
+                .outline()
+                .label("Live monitor")
+                .disabled(self.busy())
+                .on_click(cx.listener(|wizard, _, window, cx| wizard.open_monitor(window, cx))),
+        )
     }
 
     fn players_view(&self, cx: &Context<Self>) -> Div {
@@ -189,6 +211,17 @@ impl Wizard {
                     ),
             )
             .child(card(cx)
+                .when(count==1 && !self.developer,|v|v.child(Checkbox::new("single-network")
+                    .label("Connect this player to Wi-Fi or Ethernet for Dashboard")
+                    .checked(self.single_network)
+                    .on_click(cx.listener(|w,on,_,cx|{
+                        w.single_network = *on;
+                        if *on {
+                            w.save_install=true;
+                            if w.connection==Connection::Private{w.connection=Connection::Wifi;}
+                        }
+                        cx.notify();
+                    }))))
                 .child(Checkbox::new("developer").label("Developer Mode").checked(self.developer)
                     .on_click(cx.listener(|wizard, enabled, _, cx| {
                         wizard.set_developer(*enabled, cx);
@@ -303,7 +336,7 @@ impl Wizard {
                             cx.notify();
                         }))),
                 Connection::Ethernet => view.child(muted(cx).child(
-                    "Connect each Pi to the same local network with DHCP. Zero 2 W players need a supported USB Ethernet adapter.",
+                    "Connect the players to the same router or switch. Current images can assign link-local addresses without DHCP. Zero 2 W players need a supported USB Ethernet adapter.",
                 )),
             })
     }
@@ -671,7 +704,7 @@ impl Wizard {
                     "Private Wi-Fi · {}",
                     self.country.read(cx).value().to_ascii_uppercase()
                 ),
-                Connection::Ethernet => "Ethernet · DHCP".into(),
+                Connection::Ethernet => "Ethernet · Automatic".into(),
                 Connection::Wifi => format!(
                     "Wi-Fi · {} · {}{}",
                     self.ssid.read(cx).value(),
@@ -686,7 +719,9 @@ impl Wizard {
         };
         column()
             .gap_3()
-            .child(
+            .when(!self.offline(),|v|v.child(card(cx).child(Checkbox::new("save-install").label("Save to Dashboard on this Mac").checked(self.save_install).on_click(cx.listener(|w,on,_,cx|{w.save_install = *on;cx.notify();})))
+ .when(self.save_install,|v|v.child(field("Installation name",&self.install_name)).child(muted(cx).child("Leave blank for an automatic name. Enables local health and playback controls. Keep cards and exported images private.")))))
+ .child(
                 card(cx)
                     .child(label("Players"))
                     .when(self.developer, |view| {
@@ -862,6 +897,23 @@ impl Render for Wizard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.monitor.open {
             return self.monitor_view(cx);
+        }
+        if self.dashboard.open {
+            return div()
+                .id("dashboard-layout")
+                .size_full()
+                .flex()
+                .bg(cx.theme().background)
+                .text_color(cx.theme().foreground)
+                .child(self.sidebar(cx))
+                .child(
+                    div()
+                        .id("dashboard-scroll")
+                        .min_w_0()
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .child(self.dashboard_view(cx)),
+                );
         }
         let body = match self.step {
             Step::Players => self.players_view(cx),

@@ -44,6 +44,10 @@ if [[ $action != config ]]; then
             "${build[@]}" gst1-plugins-bad-dirclean
         fi
     done
+    if [[ $action == all && -e $output/target/bin/busybox &&
+          ( ! -e $output/target/usr/sbin/udhcpd || ! -e $output/target/sbin/zcip ) ]]; then
+        "${build[@]}" busybox-dirclean
+    fi
     # Old video-only volumes have stamped builds without ALSA or audio codecs.
     if [[ $action == all && -x $output/target/usr/bin/ffprobe &&
           ! -f $output/target/usr/lib/gstreamer-1.0/libgstalsa.so ]]; then

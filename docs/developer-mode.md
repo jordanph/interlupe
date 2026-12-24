@@ -26,7 +26,7 @@ rewrite it with Developer Mode off. Rebooting alone preserves SSH access.
 5. On a LAN use the displayed batch-specific `.local` names or DHCP leases.
    With private Wi-Fi, copy the raw 64-hex WPA2 key and join the displayed
    SSID prefix followed by the current host rank. The host can change.
-   Use a client supporting raw keys. There is no DHCP server. Set your
+   Use a client supporting raw keys. Dashboard-enabled sets supply DHCP. Otherwise set your
    Mac to an unused address such as `10.42.0.250` with mask `255.255.255.0`.
    The first player is `10.42.0.1`, the second `10.42.0.2`, and so on.
    Joining can disconnect your Mac from its current network. Restore DHCP
@@ -39,7 +39,7 @@ rewrite it with Developer Mode off. Rebooting alone preserves SSH access.
 
 ## Watch and collect
 
-Open **Live monitor** from the sidebar. It fills in the prepared batch or
+Open **Dashboard** in the sidebar and choose **Live monitor**. It fills in the prepared batch or
 accepts space-separated hostnames and IPv4 addresses for an earlier setup.
 The monitor uses the Mac's SSH agent and configuration without prompting.
 Each player is polled independently about every three seconds. Compare

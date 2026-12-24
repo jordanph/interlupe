@@ -51,3 +51,39 @@ int test_wifi(const uint8_t *name, size_t nameLen, const uint8_t *password,
         return [wifi associateToNetwork:best password:key error:NULL] ? 0 : 5;
     }
 }
+
+#import <AVFoundation/AVFoundation.h>
+#import <AppKit/AppKit.h>
+void video_preview(const char *input, const char *output) {
+    @autoreleasepool {
+        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:input]];
+        AVAssetImageGenerator *gen = [[AVAssetImageGenerator alloc] initWithAsset:[AVURLAsset URLAssetWithURL:url options:nil]];
+        gen.maximumSize = CGSizeMake(224,126);
+        gen.appliesPreferredTrackTransform = YES;
+        CGImageRef frame = [gen copyCGImageAtTime:kCMTimeZero actualTime:NULL error:NULL];
+        if (!frame) return;
+        NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:frame];
+        CGImageRelease(frame);
+        [[bitmap representationUsingType:NSBitmapImageFileTypeJPEG properties:@{}]
+            writeToFile:[NSString stringWithUTF8String:output] atomically:YES];
+    }
+}
+
+int join_private(const char *prefix, const char *password) {
+    @autoreleasepool {
+        CWInterface *wifi = [[CWWiFiClient sharedWiFiClient] interface];
+        if (!wifi.powerOn) return 1;
+        NSString *start = [NSString stringWithUTF8String:prefix];
+        NSSet<CWNetwork *> *networks = [wifi scanForNetworksWithSSID:nil error:NULL];
+        if (!networks) return 2;
+        CWNetwork *best = nil;
+        for (CWNetwork *n in networks) {
+            if (![n.ssid hasPrefix:start] || ![n supportsSecurity:kCWSecurityWPA2Personal]) continue;
+            NSInteger rank = [[n.ssid substringFromIndex:start.length] integerValue];
+            if (rank < 1 || rank > 16 || ![n.ssid isEqualToString:[start stringByAppendingFormat:@"%ld",(long)rank]]) continue;
+            if (!best || [n.ssid compare:best.ssid options:NSNumericSearch] == NSOrderedAscending) best = n;
+        }
+        if (!best) return 3;
+        return [wifi associateToNetwork:best password:[NSString stringWithUTF8String:password] error:NULL] ? 0 : 5;
+    }
+}

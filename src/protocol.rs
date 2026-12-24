@@ -7,6 +7,8 @@ pub const MAX_MESSAGE: usize = 65_536;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Session {
+    #[serde(default)]
+    pub transport: crate::dashboard::Transport,
     pub session_id: String,
     pub sequence: u64,
     pub fps: FrameRate,
@@ -26,6 +28,8 @@ pub enum Action {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Request {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_ack: Option<String>,
     pub node: String,
     pub action: Action,
     pub session_id: Option<String>,
@@ -37,6 +41,7 @@ pub struct Request {
 impl Request {
     pub fn new(node: &str, action: Action, session: Option<&Session>) -> Self {
         Self {
+            control_ack: None,
             node: node.into(),
             action,
             session_id: session.map(|s| s.session_id.clone()),
@@ -49,6 +54,8 @@ impl Request {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Reply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<crate::dashboard::Offer>,
     pub config: Session,
     pub ready: Vec<String>,
     pub received: f64,

@@ -126,8 +126,13 @@ impl Base {
         })
     }
 
+    pub fn supports_dashboard(&mut self) -> Result<bool> {
+        Ok(self.system_label()? == *b"vs-dashboard-v2\0")
+    }
     pub fn supports_rates(&mut self) -> Result<bool> {
-        Ok(self.system_label()? == *b"vs-rates-v1\0\0\0\0\0")
+        Ok(self.supports_dashboard()?
+            || self.system_label()? == *b"vs-dashboard-v1\0"
+            || self.system_label()? == *b"vs-rates-v1\0\0\0\0\0")
     }
 
     pub fn supports_developer(&mut self) -> Result<bool> {

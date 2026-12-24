@@ -5,13 +5,18 @@ use crate::rate::FrameRate;
 use anyhow::{Context, Result, bail};
 use gstreamer::{self as gst, prelude::*};
 use gstreamer_app::{AppSink, AppSrc};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::{path::Path, sync::mpsc, thread, time::Instant};
 
 const HDMI: &str = "alsasink device=hdmi:CARD=vc4hdmi,DEV=0 buffer-time=80000 latency-time=10000";
 const MAX_DRIFT_MS: u64 = 80;
 
 pub(super) struct Output {
-    frames: Option<mpsc::SyncSender<(i64, Instant)>>,
+    flush: Arc<AtomicBool>,
+    frames: Option<mpsc::SyncSender<Option<(i64, Instant)>>>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
@@ -19,12 +24,22 @@ impl Output {
     pub fn start(path: &Path, codec: Audio, count: u32, fps: FrameRate) -> Result<Self> {
         let path = path.to_owned();
         let (frames, rx) = mpsc::sync_channel(1);
+        let flush = Arc::new(AtomicBool::new(false));
+        let request = flush.clone();
         let worker = thread::Builder::new()
             .name("hdmi-audio".into())
             .spawn(move || {
                 let result = Track::open(&path, codec, HDMI).and_then(|mut track| {
-                    while let Ok((frame, sent)) = rx.recv() {
-                        track.follow(frame, count, fps, sent)?;
+                    while let Ok(message) = rx.recv() {
+                        if request.swap(false, Ordering::AcqRel) {
+                            track.pipeline.set_state(gst::State::Ready)?;
+                            // Force a seek on the first audible frame, including frame zero.
+                            track.origin = Some(u64::MAX);
+                            continue;
+                        }
+                        if let Some((frame, sent)) = message {
+                            track.follow(frame, count, fps, sent)?;
+                        }
                     }
                     Ok(())
                 });
@@ -33,15 +48,23 @@ impl Output {
                 }
             })?;
         Ok(Self {
+            flush,
             frames: Some(frames),
             worker: Some(worker),
         })
     }
 
+    pub fn silence(&self) {
+        if let Some(tx) = &self.frames {
+            // A full queue already guarantees the worker will wake.
+            self.flush.store(true, Ordering::Release);
+            let _ = tx.try_send(None);
+        }
+    }
     pub fn submit(&self, frame: i64) {
         // A slow or unavailable audio device must never stall KMS.
         if let Some(tx) = &self.frames {
-            let _ = tx.try_send((frame, Instant::now()));
+            let _ = tx.try_send(Some((frame, Instant::now())));
         }
     }
 }

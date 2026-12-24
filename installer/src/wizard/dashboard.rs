@@ -1,0 +1,971 @@
+use super::{
+    view::{card, column, label, muted, row},
+    *,
+};
+use crate::installations::{self, Installation};
+use gpui::{Div, FontWeight, Timer, div, img, prelude::*, rgb};
+use gpui_component::{
+    Disableable,
+    button::{Button, ButtonVariants},
+    input::Input,
+    progress::Progress,
+};
+use std::time::{Duration, Instant};
+use video_sync::dashboard::{Command, Status, query};
+
+pub(super) struct Panel {
+    pub open: bool,
+    generation: u64,
+    items: Vec<Installation>,
+    selected: Option<usize>,
+    expanded: Option<usize>,
+    samples: BTreeMap<(usize, usize), Sample>,
+    message: String,
+    password: Entity<InputState>,
+    rename: Entity<InputState>,
+    seek: Entity<InputState>,
+    manage: bool,
+    transfer: bool,
+    busy: bool,
+}
+#[derive(Default)]
+struct Sample {
+    status: Option<Status>,
+    seen: Option<Instant>,
+    issue: Option<(String, Instant)>,
+    cpu: Option<f64>,
+    error: String,
+}
+impl Sample {
+    fn observe(&mut self, result: anyhow::Result<Status>, now: Instant) {
+        match result {
+            Ok(s) => {
+                self.cpu = self.status.as_ref().and_then(|last| {
+                    let (total, idle) = s.cpu?;
+                    let (old, rest) = last.cpu?;
+                    let elapsed = total.checked_sub(old)?;
+                    (elapsed > 0).then(|| {
+                        100. * elapsed.saturating_sub(idle.saturating_sub(rest)) as f64
+                            / elapsed as f64
+                    })
+                });
+                let problem = s.fault.clone().or_else(|| {
+                    if s.hdmi.as_deref() == Some("disconnected") {
+                        return Some(
+                            "No HDMI display detected. Check the cable and display power.".into(),
+                        );
+                    }
+                    if !s.shared {
+                        Some("Playing independently. Check network connectivity and quorum.".into())
+                    } else if self
+                        .status
+                        .as_ref()
+                        .is_some_and(|last| last.session == s.session && s.dropped > last.dropped)
+                    {
+                        Some("Repeated frame drops. Check video and decoder performance.".into())
+                    } else {
+                        None
+                    }
+                });
+                if problem.as_ref() != self.issue.as_ref().map(|i| &i.0) {
+                    self.issue = problem.map(|p| (p, now))
+                }
+                self.status = Some(s);
+                self.seen = Some(now);
+                self.error.clear();
+            }
+            Err(e) => {
+                self.status = None;
+                self.issue = None;
+                self.error = format!("{e:#}");
+            }
+        }
+    }
+    fn live(&self) -> Option<&Status> {
+        self.status.as_ref().filter(|_| {
+            self.seen
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(6))
+        })
+    }
+    fn warning(&self) -> Option<&str> {
+        self.issue
+            .as_ref()
+            .filter(|(_, t)| t.elapsed() >= Duration::from_secs(15))
+            .map(|i| i.0.as_str())
+    }
+}
+// Check every configured player, including any missing samples. This is
+// also the completion condition after a command, independent of poll order.
+fn confirmed<'a>(
+    players: impl Iterator<Item = Option<&'a Status>>,
+    session: &str,
+    revision: u64,
+    paused: bool,
+) -> bool {
+    players.into_iter().all(|p| {
+        p.is_some_and(|s| {
+            s.group_ready_supported
+                && s.shared
+                && s.session == session
+                && !s.pending
+                && s.fault.is_none()
+                && s.revision == revision
+                && s.position.paused == paused
+        })
+    })
+}
+
+impl Panel {
+    fn agreed(&self, i: usize, session: &str, revision: u64, paused: bool) -> bool {
+        confirmed(
+            (0..self.items[i].players.len()).map(|j| self.live(i, j)),
+            session,
+            revision,
+            paused,
+        )
+    }
+
+    pub fn new(window: &mut Window, cx: &mut Context<Wizard>) -> Self {
+        Self {
+            open: false,
+            generation: 0,
+            items: vec![],
+            selected: None,
+            expanded: None,
+            samples: BTreeMap::new(),
+            message: String::new(),
+            password: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .masked(true)
+                    .placeholder("Transfer password · 12+ characters")
+            }),
+            rename: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Installation name")
+                    .validate(|s, _| s.chars().count() <= 80)
+            }),
+            seek: cx.new(|cx| InputState::new(window, cx).placeholder("mm:ss")),
+            manage: false,
+            transfer: false,
+            busy: false,
+        }
+    }
+    fn live(&self, i: usize, j: usize) -> Option<&Status> {
+        self.samples.get(&(i, j))?.live()
+    }
+    fn leader(&self, i: usize) -> Option<(usize, &Status)> {
+        let item = &self.items[i];
+        item.players.iter().enumerate().find_map(|(j, p)| {
+            let s = self.live(i, j)?;
+            (s.leader.as_ref() == Some(&p.name)
+                && s.shared
+                && s.fault.is_none()
+                && !s.session.is_empty())
+            .then_some((j, s))
+        })
+    }
+}
+fn time(frame: i64, fps: f64) -> String {
+    let sec = (frame as f64 / fps) as u64;
+    format!("{:02}:{:02}", sec / 60, sec % 60)
+}
+fn parse_position(input: &str, item: &Installation) -> Option<u32> {
+    let (minutes, seconds) = input.trim().split_once(':')?;
+    let seconds = seconds.parse::<u32>().ok()?;
+    let frame =
+        ((minutes.parse::<u32>().ok()? as f64 * 60. + seconds as f64) * item.fps).round() as u32;
+    (seconds < 60 && frame < item.frames).then_some(frame)
+}
+impl Wizard {
+    pub(super) fn close_dashboard(&mut self, cx: &mut Context<Self>) {
+        if self.dashboard.open {
+            self.dashboard.generation += 1;
+            self.dashboard.open = false;
+            cx.notify();
+        }
+    }
+    pub(super) fn show_dashboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.blur();
+        let d = &mut self.dashboard;
+        d.open = true;
+        d.selected = None;
+        d.manage = false;
+        d.transfer = false;
+        d.message.clear();
+        d.samples.clear();
+        d.busy = false;
+        d.generation += 1;
+        d.password.update(cx, |p, cx| p.set_value("", window, cx));
+        let generation = d.generation;
+        d.items = installations::list().unwrap_or_else(|e| {
+            d.message = format!("{e:#}");
+            vec![]
+        });
+        for (i, item) in d.items.iter().cloned().enumerate() {
+            cx.spawn(async move |wizard, cx| {
+                let saved = item.clone();
+                let key = match cx
+                    .background_spawn(async move { saved.credentials() })
+                    .await
+                {
+                    Ok(c) => c.key,
+                    Err(e) => {
+                        let _ = wizard.update(cx, |w, cx| {
+                            if w.dashboard.generation == generation {
+                                w.dashboard.message = format!("{} · {e:#}", item.name);
+                                cx.notify()
+                            }
+                        });
+                        return;
+                    }
+                };
+                for (j, member) in item.players.iter().enumerate() {
+                    let wizard = wizard.clone();
+                    let (key, host, node) = (key.clone(), item.address(j), member.name.clone());
+                    cx.spawn(async move |cx| {
+                        while let Some(fast) = wizard
+                            .read_with(cx, |w, _| {
+                                (w.dashboard.generation == generation)
+                                    .then_some(w.dashboard.selected == Some(i))
+                            })
+                            .ok()
+                            .flatten()
+                        {
+                            let (addr, name, k) = (host.clone(), node.clone(), key.clone());
+                            let result = cx
+                                .background_spawn(async move {
+                                    query(&addr, &name, &k, Command::Status, &Status::default())
+                                })
+                                .await;
+                            if !wizard
+                                .update(cx, |w, cx| {
+                                    let d = &mut w.dashboard;
+                                    if d.generation != generation {
+                                        return false;
+                                    }
+                                    let saved = &mut d.items[i];
+                                    if result.is_ok()
+                                        && installations::now().saturating_sub(saved.seen) > 60
+                                    {
+                                        saved.seen = installations::now();
+                                        let _ = saved.save();
+                                    }
+                                    d.samples
+                                        .entry((i, j))
+                                        .or_default()
+                                        .observe(result, Instant::now());
+                                    cx.notify();
+                                    true
+                                })
+                                .unwrap_or(false)
+                            {
+                                break;
+                            }
+                            Timer::after(Duration::from_secs(if fast { 1 } else { 4 })).await;
+                        }
+                    })
+                    .detach();
+                }
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+    fn control(&mut self, cmd: Command, cx: &mut Context<Self>) {
+        let d = &mut self.dashboard;
+        let Some(i) = d.selected else { return };
+        let Some((j, status)) = d.leader(i) else {
+            return;
+        };
+        let toggle = matches!(cmd, Command::Play | Command::Pause);
+        if status.pending
+            || d.busy
+            || (toggle && !d.agreed(i, &status.session, status.revision, status.position.paused))
+        {
+            return;
+        }
+        let session = status.session.clone();
+        let revision = status.revision + 1;
+        let status = status.clone();
+        let item = d.items[i].clone();
+        let generation = d.generation;
+        d.busy = true;
+        d.message = if toggle {
+            "Waiting for every player to agree…"
+        } else {
+            "Sending command…"
+        }
+        .into();
+        cx.notify();
+        cx.spawn(async move |wizard, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    query(
+                        &item.address(j),
+                        &item.players[j].name,
+                        &item.credentials()?.key,
+                        cmd,
+                        &status,
+                    )
+                })
+                .await;
+            // A successful response means the command was scheduled, not
+            // that it has executed. Keep the lock across old status polls.
+            let deadline = Instant::now() + Duration::from_secs(8);
+            loop {
+                let waiting = wizard
+                    .update(cx, |w, cx| {
+                        let d = &mut w.dashboard;
+                        if d.generation != generation || d.selected != Some(i) {
+                            return false;
+                        }
+                        let (busy, message) = match &result {
+                            Err(e) => (false, format!("Could not confirm command. {e:#}")),
+                            Ok(_)
+                                if toggle
+                                    && d.agreed(i, &session, revision, cmd == Command::Pause) =>
+                            {
+                                (false, String::new())
+                            }
+                            Ok(_)
+                                if !toggle
+                                    && d.leader(i).is_some_and(|(_, s)| {
+                                        s.session == session && s.revision >= revision && !s.pending
+                                    }) =>
+                            {
+                                (false, String::new())
+                            }
+                            Ok(_) if Instant::now() >= deadline => (
+                                false,
+                                "Couldn’t confirm playback. Check the players before retrying."
+                                    .into(),
+                            ),
+                            Ok(_) => (true, "Waiting for playback confirmation…".into()),
+                        };
+                        if d.busy != busy || d.message != message {
+                            d.busy = busy;
+                            d.message = message;
+                            cx.notify();
+                        }
+                        busy
+                    })
+                    .unwrap_or(false);
+                if !waiting {
+                    break;
+                }
+                Timer::after(Duration::from_millis(100)).await;
+            }
+        })
+        .detach();
+    }
+    fn join_install(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let item = self.dashboard.items[i].clone();
+        let answer=window.prompt(gpui::PromptLevel::Info,"Join private Wi-Fi?",Some("Stay near the players. This may disconnect your Mac from Wi-Fi and the internet. Rejoin your usual network from the Wi-Fi menu afterwards."),&["Cancel","Join"],cx);
+        let generation = self.dashboard.generation;
+        cx.spawn_in(window, async move |wizard, cx| {
+            if answer.await.ok() != Some(1) {
+                return;
+            }
+            let result = match wifi_test::request_wifi_access().await {
+                Err(e) => Err(anyhow::anyhow!(e)),
+                Ok(()) => {
+                    cx.background_spawn(async move {
+                        let prefix = std::ffi::CString::new(format!("vs-{}-", item.id))?;
+                        let key =
+                            std::ffi::CString::new(item.credentials()?.wifi.unwrap_or_default())?;
+                        unsafe extern "C" {
+                            fn join_private(
+                                prefix: *const std::ffi::c_char,
+                                password: *const std::ffi::c_char,
+                            ) -> i32;
+                        }
+                        // SAFETY: Both strings remain allocated during the call.
+                        wifi_test::join_result(unsafe {
+                            join_private(prefix.as_ptr(), key.as_ptr())
+                        })
+                        .map_err(anyhow::Error::msg)
+                    })
+                    .await
+                }
+            };
+            let _ = wizard.update(cx, |w, cx| {
+                if w.dashboard.generation == generation {
+                    w.dashboard.message = result
+                        .map(|_| "Joined. Waiting for the players…".into())
+                        .unwrap_or_else(|e| format!("{e:#}"));
+                    cx.notify()
+                }
+            });
+        })
+        .detach();
+    }
+    fn transfer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let d = &mut self.dashboard;
+        let item = d.selected.map(|i| d.items[i].clone());
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_parent(window)
+            .add_filter("Video Sync installation", &["vsync"]);
+        let password = d.password.read(cx).value().to_string();
+        let generation = d.generation;
+        cx.spawn_in(window, async move |wizard, cx| {
+            let file = if item.is_some() {
+                dialog.set_file_name("Installation.vsync").save_file().await
+            } else {
+                dialog.pick_file().await
+            };
+            let Some(file) = file else { return };
+            let result = cx
+                .background_spawn(async move {
+                    match item {
+                        Some(s) => s.export(file.path(), &password),
+                        None => installations::import(file.path(), &password),
+                    }
+                })
+                .await;
+            let _ = cx.update(|window, cx| {
+                let _ = wizard.update(cx, |w, cx| {
+                    if w.dashboard.generation != generation {
+                        return;
+                    }
+                    match result {
+                        Ok(()) => w.show_dashboard(window, cx),
+                        Err(e) => w.dashboard.message = format!("{e:#}"),
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+    fn forget(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let item = self.dashboard.items[i].clone();
+        let answer=window.prompt(gpui::PromptLevel::Warning,"Forget this installation?",Some("Removes access from this Mac. Export a backup first or you may need to rewrite the cards. Playback continues."),&["Cancel","Forget"],cx);
+        cx.spawn_in(window, async move |wizard, cx| {
+            if answer.await.ok() != Some(1) {
+                return;
+            }
+            let result = cx.background_spawn(async move { item.forget() }).await;
+            let _ = cx.update(|window, cx| {
+                let _ = wizard.update(cx, |w, cx| {
+                    match result {
+                        Ok(()) => w.show_dashboard(window, cx),
+                        Err(e) => w.dashboard.message = format!("{e:#}"),
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+    pub(super) fn dashboard_view(&self, cx: &Context<Self>) -> Div {
+        let d = &self.dashboard;
+        let header = |name: String| div().text_2xl().font_weight(FontWeight::BOLD).child(name);
+        let mut page = column()
+            .max_w(px(880.))
+            .mx_auto()
+            .p_6()
+            .gap_4()
+            .when(!d.message.is_empty(), |v| {
+                v.child(card(cx).child(d.message.clone()))
+            });
+        if let Some(i) = d.selected {
+            let item = &d.items[i];
+            let total = item.players.len();
+            let online = (0..total).filter(|j| d.live(i, *j).is_some()).count();
+            let leader = d.leader(i);
+            let active = leader.map(|(_, s)| s);
+            let disabled = d.busy || active.is_none_or(|s| s.pending);
+            page = page
+                .child(
+                    row()
+                        .child(
+                            Button::new("back")
+                                .ghost()
+                                .label("‹  Installations")
+                                .on_click(cx.listener(|w, _, win, cx| w.show_dashboard(win, cx))),
+                        )
+                        .child(div().flex_1())
+                        .child(Button::new("manage").outline().label("Manage").on_click(
+                            cx.listener(|w, _, win, cx| {
+                                let d = &mut w.dashboard;
+                                d.manage = !d.manage;
+                                d.transfer = false;
+                                d.password.update(cx, |p, cx| p.set_value("", win, cx));
+                                cx.notify()
+                            }),
+                        )),
+                )
+                .child(header(item.name.clone()))
+                .child(muted(cx).child(format!(
+                    "{}   ·   {online} of {total} connected   ·   {:.2} fps",
+                    item.network, item.fps
+                )))
+                .when(d.manage, |v| {
+                    v.child(
+                        card(cx)
+                            .child(label(format!("Installation · {}", item.id)))
+                            .child(
+                                row()
+                                    .child(div().flex_1().child(Input::new(&d.rename)))
+                                    .child(
+                                        Button::new("rename").outline().label("Rename").on_click(
+                                            cx.listener(move |w, _, _, cx| {
+                                                let d = &mut w.dashboard;
+                                                let name =
+                                                    d.rename.read(cx).value().trim().to_owned();
+                                                if !name.is_empty() {
+                                                    let mut updated = d.items[i].clone();
+                                                    updated.name = name;
+                                                    match updated.save() {
+                                                        Ok(()) => {
+                                                            d.items[i] = updated;
+                                                            d.manage = false
+                                                        }
+                                                        Err(e) => d.message = e.to_string(),
+                                                    }
+                                                }
+                                                cx.notify()
+                                            }),
+                                        ),
+                                    ),
+                            )
+                            .child(
+                                row()
+                                    .flex_wrap()
+                                    .child(
+                                        Button::new("export")
+                                            .outline()
+                                            .label("Export access…")
+                                            .on_click(cx.listener(|w, _, _, cx| {
+                                                w.dashboard.transfer = true;
+                                                cx.notify()
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("forget").ghost().label("Forget…").on_click(
+                                            cx.listener(move |w, _, win, cx| w.forget(i, win, cx)),
+                                        ),
+                                    ),
+                            ),
+                    )
+                });
+            if d.transfer {
+                page = page.child(self.transfer_form(cx));
+            }
+            if let Some(s) = active {
+                let frame = s.position.frame.rem_euclid(item.frames as i64);
+                let paused = s.position.paused;
+                let muted_audio = s.position.muted;
+                let mut playback = card(cx)
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .child(div().text_lg().font_weight(FontWeight::BOLD).child(
+                                if d.busy || s.pending {
+                                    "Updating…"
+                                } else if paused {
+                                    "Paused"
+                                } else {
+                                    "Playing"
+                                },
+                            ))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("toggle")
+                                    .primary()
+                                    .label(if paused { "Play all" } else { "Pause all" })
+                                    .disabled(
+                                        disabled || !d.agreed(i, &s.session, s.revision, paused),
+                                    )
+                                    .on_click(cx.listener(move |w, _, _, cx| {
+                                        w.control(
+                                            if paused {
+                                                Command::Play
+                                            } else {
+                                                Command::Pause
+                                            },
+                                            cx,
+                                        )
+                                    })),
+                            ),
+                    )
+                    .child(Progress::new().value(100. * frame as f32 / item.frames as f32))
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .child(label(format!(
+                                "{} / {}",
+                                time(frame, item.fps),
+                                time(item.frames.into(), item.fps)
+                            )))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("restart")
+                                    .outline()
+                                    .label("Restart")
+                                    .disabled(disabled)
+                                    .on_click(
+                                        cx.listener(|w, _, _, cx| w.control(Command::Restart, cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("mute")
+                                    .outline()
+                                    .label(if muted_audio { "Unmute" } else { "Mute" })
+                                    .disabled(disabled)
+                                    .on_click(cx.listener(move |w, _, _, cx| {
+                                        w.control(Command::Mute(!muted_audio), cx)
+                                    })),
+                            )
+                            .child(div().w(px(86.)).child(Input::new(&d.seek)))
+                            .child(
+                                Button::new("seek")
+                                    .outline()
+                                    .label("Seek")
+                                    .disabled(disabled)
+                                    .on_click(cx.listener(move |w, _, _, cx| {
+                                        if let Some(frame) = parse_position(
+                                            &w.dashboard.seek.read(cx).value(),
+                                            &w.dashboard.items[i],
+                                        ) {
+                                            w.control(Command::Seek(frame), cx)
+                                        } else {
+                                            w.dashboard.message =
+                                                "Enter a position within the video in mm:ss."
+                                                    .into();
+                                            cx.notify()
+                                        }
+                                    })),
+                            ),
+                    );
+                if (0..total).any(|j| d.live(i, j).is_some_and(|p| !p.group_ready_supported)) {
+                    playback = playback.child(
+                        muted(cx).child("Update every player to use synchronized play and pause."),
+                    );
+                } else if online != total
+                    || (0..total).any(|j| {
+                        d.live(i, j).is_none_or(|p| {
+                            !p.shared || p.session != s.session || p.revision != s.revision
+                        })
+                    })
+                {
+                    playback=playback.child(muted(cx).child("Play and pause require all players to be connected and on the same timeline."));
+                }
+                page = page.child(playback);
+            } else {
+                let help = if item.private {
+                    "Join the installation’s private Wi-Fi while near the players."
+                } else if item.network == "Ethernet" {
+                    "Connect to the same router or plug this Mac into the players’ Ethernet switch. Allow time for automatic addressing."
+                } else {
+                    "Connect to the players’ local network and check Local Network access in System Settings."
+                };
+                page = page.child(
+                    card(cx)
+                        .child(label("Waiting for the playback leader"))
+                        .child(muted(cx).child(help))
+                        .when(item.private, |v| v.child(self.join_button(i, cx))),
+                );
+            }
+            page.child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::BOLD)
+                    .child("Players"),
+            )
+            .children((0..total).map(|j| self.health_card(i, j, cx)))
+        } else {
+            let add = Button::new("import")
+                .outline()
+                .label("+ Add existing")
+                .on_click(cx.listener(|w, _, _, cx| {
+                    w.dashboard.transfer = !w.dashboard.transfer;
+                    cx.notify()
+                }));
+            let empty =
+                "Choose Save to Dashboard on Review, or import an access file from another Mac.";
+            let legacy = row()
+                .flex_wrap()
+                .child(self.legacy_button(cx))
+                .child(muted(cx).child("For older players with Developer Mode enabled."));
+            page.child(
+                row()
+                    .child(header("Installations".into()))
+                    .child(div().flex_1())
+                    .child(add),
+            )
+            .child(muted(cx).child("Saved on this Mac"))
+            .when(d.transfer, |v| v.child(self.transfer_form(cx)))
+            .when(d.items.is_empty(), |v| {
+                v.child(
+                    card(cx)
+                        .child(label("No saved installations yet"))
+                        .child(muted(cx).child(empty)),
+                )
+            })
+            .children((0..d.items.len()).map(|i| self.installation_card(i, cx)))
+            .child(legacy)
+        }
+    }
+
+    fn health_card(&self, i: usize, j: usize, cx: &Context<Self>) -> Div {
+        let d = &self.dashboard;
+        let item = &d.items[i];
+        let p = &item.players[j];
+        let sample = d.samples.get(&(i, j));
+        let live = d.live(i, j);
+        let warning = sample.and_then(Sample::warning);
+        let (text, color) = match live {
+            None => ("Unreachable", 0x888888),
+            Some(s) if s.fault.is_some() && warning.is_some() => ("Error", 0xe14949),
+            Some(_) if warning.is_some() => ("Warning", 0xd58a12),
+            Some(s) if s.fault.is_some() => ("Waiting", 0x888888),
+            Some(s) if !s.shared => ("Independent", 0x888888),
+            _ => ("Healthy", 0x28a158),
+        };
+        let open = d.expanded == Some(j);
+        let result = card(cx)
+            .child(
+                row()
+                    .flex_wrap()
+                    .when_some(item.preview(j).filter(|p| p.exists()), |v, path| {
+                        v.child(img(path).w(px(88.)).h(px(50.)).rounded_md())
+                    })
+                    .child(
+                        column()
+                            .flex_1()
+                            .min_w(px(110.))
+                            .child(label(p.name.clone()))
+                            .child(muted(cx).truncate().child(p.video.clone())),
+                    )
+                    .child(
+                        row()
+                            .gap_1()
+                            .child(div().rounded_full().bg(rgb(color)).size(px(9.)))
+                            .child(label(text)),
+                    )
+                    .when_some(live, |v, s| {
+                        v.child(muted(cx).child(if s.fault.is_some() {
+                            "—"
+                        } else if s.position.paused {
+                            "Paused"
+                        } else {
+                            "Playing"
+                        }))
+                        .child(muted(cx).child(format!("{} dropped", s.dropped)))
+                    })
+                    .child(
+                        Button::new(("details", j))
+                            .ghost()
+                            .label(if open { "Hide" } else { "Details" })
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.dashboard.expanded = (!open).then_some(j);
+                                cx.notify()
+                            })),
+                    ),
+            )
+            .when_some(warning, |v, msg| v.child(label(msg.to_owned())));
+        if !open {
+            return result;
+        }
+        let details =
+            result.child(muted(cx).child(format!("{}   ·   {}", p.board, item.address(j))));
+        let Some(s) = live else {
+            let message = sample.map_or_else(
+                || "Connecting…".to_string(),
+                |sample| {
+                    let last = sample
+                        .seen
+                        .map(|t| format!("Last seen {}s ago", t.elapsed().as_secs()))
+                        .unwrap_or_default();
+                    format!("{}  {}", sample.error, last)
+                },
+            );
+            return details.child(muted(cx).child(message));
+        };
+        let mut hardware = vec![
+            format!("Uptime {:.0} min", s.uptime / 60.),
+            format!("Player {}", s.version),
+            format!("HDMI {}", s.hdmi.as_deref().unwrap_or("unknown")),
+        ];
+        if let Some(cpu) = sample.and_then(|sample| sample.cpu) {
+            hardware.push(format!("CPU {cpu:.0}%"));
+        }
+        if let Some(t) = s.temperature {
+            hardware.push(format!("{t:.1} °C"));
+        }
+        if let Some(m) = s.memory_mb {
+            hardware.push(format!("{m} MiB available"));
+        }
+        if let Some(m) = s.signal {
+            hardware.push(format!("{m} dBm"));
+        }
+        let frames = i64::from(item.frames);
+        let timing = format!(
+            "Leader {}   ·   Frame {}   ·   Loop {}   ·   Last sync {:.1}s ago   ·   RTT {:.1} ms",
+            s.leader.as_deref().unwrap_or("—"),
+            s.position.frame.rem_euclid(frames),
+            1 + s.position.frame.div_euclid(frames),
+            s.age,
+            s.rtt
+        );
+        let delivery = format!(
+            "Frame delivery {:.1} ms   ·   Clock mapping {:+.1} ms",
+            s.delivery_ms, s.offset_ms
+        );
+        details
+            .child(muted(cx).child(hardware.join("   ·   ")))
+            .when(s.shared, |v| {
+                v.child(muted(cx).child(timing))
+                    .child(muted(cx).child(delivery))
+            })
+    }
+    fn installation_card(&self, i: usize, cx: &Context<Self>) -> Div {
+        let d = &self.dashboard;
+        let item = &d.items[i];
+        let online = (0..item.players.len())
+            .filter(|j| d.live(i, *j).is_some())
+            .count();
+        let status = if online > 0 {
+            format!("{online} connected")
+        } else if item.seen > 0 {
+            format!(
+                "Last seen {} min ago",
+                installations::now().saturating_sub(item.seen) / 60
+            )
+        } else {
+            "Not connected".into()
+        };
+        card(cx)
+            .child(
+                row()
+                    .flex_wrap()
+                    .child(
+                        column()
+                            .flex_1()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(item.name.clone()),
+                            )
+                            .child(muted(cx).child(format!(
+                                "{}   ·   {} players",
+                                item.network,
+                                item.players.len()
+                            )))
+                            .child(
+                                row()
+                                    .gap_1()
+                                    .child(
+                                        div().size(px(9.)).rounded_full().bg(rgb(if online > 0 {
+                                            0x28a158
+                                        } else {
+                                            0x888888
+                                        })),
+                                    )
+                                    .child(muted(cx).child(status)),
+                            ),
+                    )
+                    .when(item.private && online == 0, |v| {
+                        v.child(self.join_button(i, cx))
+                    })
+                    .child(
+                        Button::new(("open", i))
+                            .primary()
+                            .label("Open")
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                let d = &mut w.dashboard;
+                                d.selected = Some(i);
+                                d.transfer = false;
+                                d.message.clear();
+                                d.expanded = None;
+                                let name = d.items[i].name.clone();
+                                d.rename.update(cx, |p, cx| p.set_value(name, window, cx));
+                                d.seek.update(cx, |p, cx| p.set_value("", window, cx));
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when(item.private && online == 0, |v| {
+                v.child(muted(cx).child("Joining may disconnect this Mac from its current Wi-Fi."))
+            })
+    }
+    fn transfer_form(&self, cx: &Context<Self>) -> Div {
+        let d = &self.dashboard;
+        card(cx)
+            .child(label("Encrypted installation access"))
+            .child(muted(cx).child(
+                "Share the password separately. Anyone with both can control this installation.",
+            ))
+            .child(Input::new(&d.password))
+            .child(
+                Button::new("choose")
+                    .primary()
+                    .label(if d.selected.is_some() {
+                        "Save access file…"
+                    } else {
+                        "Choose access file…"
+                    })
+                    .on_click(cx.listener(|w, _, win, cx| w.transfer(win, cx))),
+            )
+    }
+    fn join_button(&self, i: usize, cx: &Context<Self>) -> Button {
+        Button::new(("join", i))
+            .outline()
+            .label("Join network…")
+            .on_click(cx.listener(move |w, _, win, cx| w.join_install(i, win, cx)))
+    }
+}
+
+#[test]
+fn sustained_drop_warning_clears_after_recovery() {
+    let start = Instant::now() - Duration::from_secs(20);
+    let mut sample = Sample::default();
+    let status = |dropped| Status {
+        shared: true,
+        dropped,
+        ..Default::default()
+    };
+    sample.observe(Ok(status(50)), start);
+    assert!(sample.warning().is_none());
+    sample.observe(Ok(status(51)), start);
+    sample.observe(Ok(status(52)), Instant::now());
+    assert!(sample.warning().is_some());
+    sample.observe(Ok(status(52)), Instant::now());
+    assert!(sample.warning().is_none());
+    sample.observe(Err(anyhow::anyhow!("offline")), Instant::now());
+    assert!(sample.live().is_none());
+}
+
+#[test]
+fn group_controls_wait_for_all_players_to_confirm_the_new_state() {
+    let mut done = Status {
+        group_ready_supported: true,
+        shared: true,
+        revision: 3,
+        session: "current".into(),
+        ..Default::default()
+    };
+    done.position.paused = true;
+    let complete =
+        |other: Option<&Status>| confirmed([Some(&done), other].into_iter(), "current", 3, true);
+    assert!(!complete(None));
+    let mut other = done.clone();
+    other.revision = 2;
+    assert!(!complete(Some(&other)));
+    other.revision = 3;
+    other.pending = true;
+    assert!(!complete(Some(&other)));
+    other.pending = false;
+    other.position.paused = false;
+    assert!(!complete(Some(&other)));
+    other.position.paused = true;
+    assert!(complete(Some(&other)));
+    other.group_ready_supported = false;
+    assert!(!complete(Some(&other)));
+    other.group_ready_supported = true;
+    other.session = "old".into();
+    assert!(!complete(Some(&other)));
+}

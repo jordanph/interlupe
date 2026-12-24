@@ -16,6 +16,7 @@ use video_sync::{clock::monotonic, media};
 use crate::image::{self, Base, Board, Ext4};
 
 pub struct ExportRequest {
+    pub dashboard: Option<String>,
     pub base_images: BTreeMap<Board, image::Source>,
     pub players: Vec<Player>,
     pub network: Network,
@@ -222,6 +223,10 @@ pub struct Access {
 }
 
 pub struct Batch {
+    dashboard: Option<(
+        crate::installations::Installation,
+        crate::installations::Credentials,
+    )>,
     pub access: Option<Access>,
     developer: Option<(String, String)>,
     pub images: Vec<PlannedImage>,
@@ -338,6 +343,10 @@ pub fn prepare(
             .open(board)
             .with_context(|| format!("check {} base image", board.label()))?;
         ensure!(
+            request.dashboard.is_none() || base.supports_dashboard()?,
+            "Dashboard requires newer player software. Choose a dashboard-compatible image or turn off Save to Dashboard on Review."
+        );
+        ensure!(
             fps == FrameRate::THIRTY || base.supports_rates()?,
             "This player image only supports 30 fps. Choose a newer image for {fps} fps."
         );
@@ -416,8 +425,57 @@ pub fn prepare(
             )
         }),
     });
+    let dashboard = if let Some(name) = request.dashboard {
+        use crate::installations::*;
+        ensure!(!offline, "Dashboard requires a network");
+        let mut random = [0; 32];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut random)
+            .map_err(|_| anyhow::anyhow!("Unable to create management key"))?;
+        let credentials = Credentials {
+            key: hex::encode(random),
+            wifi: private
+                .as_ref()
+                .and_then(|s| s.split_whitespace().last().map(String::from)),
+        };
+        let install = Installation {
+            id: suffix.into(),
+            name: if name.trim().is_empty() {
+                format!("Installation {suffix}")
+            } else {
+                name.trim().into()
+            },
+            network: match &request.network {
+                Network::Wifi(w) => format!("Wi-Fi · {}", w.ssid),
+                Network::Private { .. } => "Private Wi-Fi".into(),
+                _ => "Ethernet".into(),
+            },
+            private: private.is_some(),
+            players: images
+                .iter()
+                .map(|p| Member {
+                    name: p.name.clone(),
+                    video: p
+                        .video
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    board: p.board.label().into(),
+                })
+                .collect(),
+            frames,
+            fps: f64::from(fps),
+            created: now(),
+            seen: 0,
+        };
+        Some((install, credentials))
+    } else {
+        None
+    };
     Ok((
         Batch {
+            dashboard,
             developer,
             access,
             images,
@@ -435,6 +493,17 @@ pub fn prepare(
 }
 
 impl Batch {
+    pub fn save_dashboard(&self, progress: &impl Fn(String)) -> Result<()> {
+        if let Some((install, credentials)) = &self.dashboard {
+            progress("Saving installation and previews…".into());
+            install.register(credentials)?;
+            for (i, p) in self.images.iter().enumerate() {
+                install.thumbnail(i, &p.video.path);
+            }
+        }
+        Ok(())
+    }
+
     fn data(
         &self,
         player: &PlannedImage,
@@ -447,6 +516,14 @@ impl Batch {
         player.video.copy_to(&content.join("media/loop.mp4"))?;
         progress(format!("Building the data partition for {}…", player.name));
         let hostname = format!("{}-{}", player.name, self.suffix);
+        if let Some((_, credentials)) = &self.dashboard {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(content.join("dashboard.key"))?
+                .write_all(credentials.key.as_bytes())?;
+        }
         fs::write(content.join("cluster.json"), &self.cluster)?;
         fs::write(content.join("node"), format!("{}\n", player.name))?;
         fs::write(content.join("hostname"), format!("{hostname}\n"))?;
@@ -501,6 +578,10 @@ impl Batch {
         let player = &self.images[index];
         progress("Checking base image…".into());
         let mut base = player.base.open(player.board)?;
+        ensure!(
+            self.dashboard.is_none() || base.supports_dashboard()?,
+            "Base no longer supports Dashboard"
+        );
         ensure!(
             !self.ethernet || base.supports_ethernet()?,
             "Base no longer supports Ethernet"
@@ -559,6 +640,7 @@ pub fn export(
     checksums.sync_all()?;
     let directory = destination.join(format!("video-sync-{suffix}"));
     ensure!(!directory.exists(), "export folder already exists");
+    batch.save_dashboard(&progress)?;
     fs::rename(staging.path(), &directory).context("publish the completed images")?;
     Ok(ExportResult {
         access: batch.access,
@@ -619,6 +701,7 @@ mod tests {
             let video = inspect_clip(&clips.join(format!("{stem}.mp4")), |_| {})?;
             assert_eq!(video.fps, fps);
             let request = ExportRequest {
+                dashboard: None,
                 players: vec![Player {
                     name: "screen".into(),
                     board: Board::Zero2w,
@@ -658,6 +741,7 @@ mod tests {
             },
         };
         let request = ExportRequest {
+            dashboard: None,
             players: vec![player("one", "24"), player("two", "24000/1001")],
             base_images: BTreeMap::new(),
             developer: None,
@@ -778,6 +862,50 @@ mod tests {
         )
     }
 
+    #[test]
+    #[ignore = "requires dashboard base image and bundled tools"]
+    fn dashboard_private_provisioning() -> Result<()> {
+        let base = fixture_base("VIDEO_SYNC_TEST_BASE")?;
+        let video = inspect_clip(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../media/player-a.mp4"),
+            |_| {},
+        )?;
+        let req = ExportRequest {
+            dashboard: Some("Gallery".into()),
+            developer: None,
+            base_images: BTreeMap::from([(Board::Zero2w, image::Source::Local(base))]),
+            network: Network::Private {
+                country: "AU".into(),
+            },
+            players: ["left", "right"]
+                .map(|name| Player {
+                    name: name.into(),
+                    board: Board::Zero2w,
+                    video: video.clone(),
+                })
+                .into_iter()
+                .collect(),
+        };
+        let (batch, _) = prepare(req, &|_| {})?;
+        let (install, credentials) = batch.dashboard.as_ref().unwrap();
+        assert_eq!(install.address(1), "10.42.0.2:9402");
+        assert_eq!(install.name, "Gallery");
+        assert!(credentials.wifi.is_some());
+        assert_ne!(credentials.wifi.as_ref().unwrap(), &credentials.key);
+        let workspace = tempfile::tempdir()?;
+        for p in &batch.images {
+            let _data = batch.data(p, &workspace, &|_| {})?;
+            let content = workspace.path().join(&p.name);
+            assert_eq!(
+                fs::read_to_string(content.join("dashboard.key"))?,
+                credentials.key
+            );
+            assert!(!content.join("developer").exists());
+            assert!(!fs::read_to_string(content.join("cluster.json"))?.contains(&credentials.key));
+        }
+        Ok(())
+    }
+
     fn fixture_base(variable: &str) -> Result<PathBuf> {
         std::env::var_os(variable)
             .map(PathBuf::from)
@@ -832,6 +960,7 @@ mod tests {
         let developer = private || ethernet;
         let result = export(
             ExportRequest {
+                dashboard: None,
                 developer: developer.then(|| Developer {
                     key: key.path().into(),
                     verbose: true,

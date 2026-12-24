@@ -301,7 +301,7 @@ impl Wizard {
     pub(super) fn access_view(&self, access: &provision::Access, cx: &Context<Self>) -> Div {
         card(cx).child(label("Developer access"))
             .when_some(access.private_wifi.as_ref(),|view,(prefix,key)|view
-                .child(muted(cx).child(format!("Join {prefix}<host rank> with the raw WPA2 key. Set your Mac to 10.42.0.250 with subnet mask 255.255.255.0. Restore DHCP afterwards.")))
+                .child(muted(cx).child(format!("Join {prefix}<host rank> with the raw WPA2 key. Dashboard cards assign addresses automatically. Otherwise use 10.42.0.250 with subnet mask 255.255.255.0 and restore DHCP afterwards.")))
                 .child(copy("copy-psk","Copy private Wi-Fi key",key.clone())))
             .children(access.hosts.iter().enumerate().map(|(i,host)|row().flex_wrap()
                 .child(label(format!("{} · {host}",self.players[i].name.read(cx).value())))
@@ -376,7 +376,7 @@ impl Wizard {
         div().id("monitor-content").size_full().overflow_y_scroll().bg(cx.theme().background).text_color(cx.theme().foreground)
             .child(column().p_6().gap_4()
                 .child(row().child(div().text_2xl().child("Live monitor")).child(div().flex_1())
-                    .child(Button::new("close").outline().label("Back to setup").on_click(cx.listener(move |wizard,_,_,cx|{
+                    .child(Button::new("close").outline().label("Back to Dashboard").on_click(cx.listener(move |wizard,_,_,cx|{
                         wizard.monitor.stop();wizard.monitor.open=false;cx.notify();
                     }))))
                 .child(muted(cx).child("First connect in Terminal to verify each SSH host key. Use the Mac’s SSH agent or default identity. Samples are independent and cannot establish visible HDMI sync."))

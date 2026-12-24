@@ -499,6 +499,7 @@ mod tests {
         assert_eq!(m.frames, 90);
         assert_eq!(m.keyframes, vec![0, 60]);
         let mut session = Session {
+            transport: Default::default(),
             session_id: "test".into(),
             sequence: 1,
             fps: FrameRate::THIRTY,

@@ -355,6 +355,7 @@ mod tests {
         use std::time::Duration;
 
         let session = Session {
+            transport: Default::default(),
             session_id: "slow-seek".into(),
             sequence: 1,
             fps: FrameRate::THIRTY,
@@ -392,6 +393,7 @@ mod tests {
     #[ignore = "requires generated media, ffprobe and native GStreamer decoder plugins"]
     fn late_join_and_mid_loop_stall_seek_to_preceding_keyframe() {
         let session = Session {
+            transport: Default::default(),
             session_id: "late-join-decode".into(),
             sequence: 1,
             fps: FrameRate::THIRTY,

@@ -528,6 +528,37 @@ fn handle(mut stream: TcpStream, member: &Mutex<Member>) -> Result<()> {
 pub(crate) struct Route(Arc<Mutex<Member>>);
 
 impl Route {
+    pub fn control(
+        &self,
+        id: &str,
+        key: &str,
+        cmd: crate::dashboard::Command,
+        revision: u64,
+    ) -> Result<()> {
+        let mut m = self.0.lock().unwrap();
+        ensure!(
+            !m.failed && m.has_authority(election_time()),
+            "Waiting for an elected leader"
+        );
+        let (_, state) = m.authority.as_mut().context("No leader")?;
+        ensure!(state.config.session_id == id, "Session changed");
+        let wait = state.control(key, cmd, revision, monotonic())?;
+        drop(m); // Polls must continue while the dashboard waits.
+        if let Some(rx) = wait {
+            rx.recv_timeout(Duration::from_millis(1200))
+                .context("Cancelled. Not all players agreed in time or the leader changed")?;
+        }
+        Ok(())
+    }
+
+    pub fn control_pending(&self, session: &str, revision: u64) -> bool {
+        let m = self.0.lock().unwrap();
+        m.authority.as_ref().is_some_and(|(_, s)| {
+            s.config.session_id == session
+                && (s.control_pending(monotonic()) || s.config.transport.revision > revision)
+        })
+    }
+
     pub(crate) fn leader(&self) -> Option<(String, u64)> {
         let member = self.0.lock().unwrap();
         let now = election_time();
@@ -546,6 +577,7 @@ impl Route {
     pub(crate) fn local_session(&self) -> Option<Session> {
         let member = self.0.lock().unwrap();
         (member.config.peers.len() > 1).then(|| Session {
+            transport: Default::default(),
             session_id: uuid::Uuid::new_v4().to_string(),
             sequence: 1,
             fps: member.config.fps,

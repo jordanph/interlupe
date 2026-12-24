@@ -18,8 +18,11 @@ use Raspberry Pi OS and have no installer image.
 | Writable ext4 data | 512 MiB | Empty on release. The installer replaces it with a partition sized for each player's video and configuration. |
 
 The MBR signature identifies the board. The installer checks the signature,
-partition layout and SHA-256 digest before use. The system label
-`vs-rates-v1` adds five-rate playback and refresh selection to the features of
+partition layout and SHA-256 digest before use. The current system label
+`vs-dashboard-v2` adds local monitoring, scheduled playback controls,
+private Wi-Fi management leases and Ethernet link-local fallback.
+The v2 dashboard requires an acknowledgement from each player for pause and play.
+The earlier v1 dashboard lacks this check. The older label `vs-rates-v1` adds five-rate playback and refresh selection to the features of
 `vs-developer-v1`. Both support [Developer Mode](developer-mode.md),
 private Wi-Fi and Ethernet. The earlier `vs-private-v1` label supports both
 network modes without the developer helpers.

@@ -74,7 +74,7 @@ impl Wizard {
     }
 }
 
-async fn request_wifi_access() -> Result<(), &'static str> {
+pub(super) async fn request_wifi_access() -> Result<(), &'static str> {
     #[cfg(target_os = "macos")]
     {
         unsafe extern "C" {
@@ -126,7 +126,7 @@ fn join(_: &Wifi) -> Result<(), &'static str> {
     Err("Wi-Fi testing requires macOS.")
 }
 
-fn join_result(status: i32) -> Result<(), &'static str> {
+pub(super) fn join_result(status: i32) -> Result<(), &'static str> {
     match status {
         0 => Ok(()),
         1 => Err("Wi-Fi is unavailable. Check that Wi-Fi is on."),

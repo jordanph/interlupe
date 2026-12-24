@@ -10,9 +10,10 @@
     <key>CFBundleShortVersionString</key><string>0.1.1</string>
     <key>CFBundleVersion</key><string>0.1.1</string>
     <key>CFBundleIconFile</key><string>Installer.icns</string>
-    <key>NSLocationUsageDescription</key><string>Allow the optional Wi-Fi test to read nearby network names. The installer does not request your coordinates.</string>
-    <key>NSLocationWhenInUseUsageDescription</key><string>Allow the optional Wi-Fi test to read nearby network names. The installer does not request your coordinates.</string>
+    <key>NSLocationUsageDescription</key><string>Allow the installer to read nearby network names. The installer does not request your coordinates.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>Allow the installer to read nearby network names. The installer does not request your coordinates.</string>
     <key>NSRemovableVolumesUsageDescription</key><string>Write and verify the selected player image on your SD card.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Connect to saved Video Sync players to check health and control playback.</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>

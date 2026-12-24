@@ -102,8 +102,9 @@ and player are updated together.
 
 Use the installer to provision one batch. Each player keeps its own
 `10.42.0.<rank>/24` address across role changes. The data mount adds the
-same peer names to `/etc/hosts` on every card. No DHCP, internet routing or
-external DNS is involved. The player binds independently of the radio and
+same peer names to `/etc/hosts` on every card. Player addressing is static. With Dashboard enabled the active host
+runs udhcpd for management clients at `10.42.0.200–239`. The AP provides
+no internet route or external DNS. The player binds independently of the radio and
 can start without a quorum. Wi-Fi hosting never grants a playback vote.
 
 On channel 6 each player looks for `vs-<batch>-<rank>` before hosting,

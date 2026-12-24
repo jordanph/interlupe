@@ -40,6 +40,9 @@ node=$(cat /data/node)
 set -- player --continuous --node "$node" --backend kms --decoder v4l2h264dec \
     --media /data/media/loop.mp4 --output /run/video-sync/health.jsonl
 if [ -s /data/cluster.json ]; then
+    if [ -s /run/video-sync/dashboard.key ]; then
+        set -- "$@" --dashboard-key /run/video-sync/dashboard.key
+    fi
     set -- "$@" --cluster /data/cluster.json --election-state /data/state/election.vote
 else
     coordinator=$(cat /data/coordinator)

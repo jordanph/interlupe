@@ -28,6 +28,11 @@ use std::{
 pub struct PlayerArgs {
     #[arg(long)]
     pub node: String,
+    /// File holding the installation management key.
+    #[arg(long, requires = "cluster")]
+    pub dashboard_key: Option<PathBuf>,
+    #[arg(long, default_value = "0.0.0.0:9402")]
+    pub dashboard_listen: std::net::SocketAddr,
     #[arg(long, default_value = "127.0.0.1:9400", conflicts_with = "cluster")]
     pub coordinator: String,
     /// JSON configuration shared by the players that can host a coordinator.
@@ -122,6 +127,10 @@ struct ClockSync {
     last_contact: f64,
     // Only set for indefinite pairs. Keep a stable epoch within each session.
     playing: Option<Session>,
+    key: Option<String>,
+    transport: crate::dashboard::Transport,
+    offer: Option<crate::dashboard::Offer>,
+    control_ack: Option<String>,
     epoch_shift: f64,
 }
 
@@ -215,9 +224,30 @@ fn request(
     {
         return Err(Reacquire("coordinator session changed; reacquire required".into()).into());
     }
-    sync.lock()
-        .unwrap()
-        .observe_reply(request, &reply, before, after)?;
+    let mut state = sync.lock().unwrap();
+    let next = &reply.config;
+    if next.transport != Default::default() {
+        next.transport.verify(
+            &next.session_id,
+            state.key.as_deref().context("Management not configured")?,
+        )?;
+    }
+    if request.session_id.as_ref() == Some(&next.session_id)
+        && !matches!(request.action, Action::Prepare)
+        && state
+            .playing
+            .as_ref()
+            .is_none_or(|p| p.session_id == next.session_id)
+        && next.transport.revision < state.transport.revision
+    {
+        return Err(io::Error::new(io::ErrorKind::WouldBlock, "Stale command").into());
+    }
+    state.observe_reply(request, &reply, before, after)?;
+    if !matches!(request.action, Action::Prepare) {
+        state.transport = next.transport.clone();
+        state.offer = reply.offer;
+        state.control_ack = None;
+    }
     Ok((reply.config, term))
 }
 
@@ -271,10 +301,27 @@ pub fn run(args: PlayerArgs) -> Result<()> {
         || Coordinator::Static(args.coordinator.clone()),
         |cluster| Coordinator::Elected(cluster.route.clone()),
     );
+    let dashboard = match (&args.dashboard_key, &coordinator) {
+        (Some(path), Coordinator::Elected(route)) => crate::dashboard::Dashboard::start(
+            args.dashboard_listen,
+            path,
+            &args.node,
+            route.clone(),
+        )
+        .map_err(|e| eprintln!("Dashboard unavailable: {e}"))
+        .ok(),
+        _ => None,
+    };
     let mut delay = 1u64;
     loop {
         let mut active_since = None;
-        let result = run_session(&args, &coordinator, &mut active_since, &mut output);
+        let result = run_session(
+            &args,
+            dashboard.as_ref(),
+            &coordinator,
+            &mut active_since,
+            &mut output,
+        );
         // Session changes and handoffs are normal during elections.
         let fault = result
             .as_ref()
@@ -282,6 +329,15 @@ pub fn run(args: PlayerArgs) -> Result<()> {
             .filter(|e| !e.is::<CoordinatorAvailable>() && !e.is::<Reacquire>())
             .map(|e| e.downcast_ref::<Fault>().copied().unwrap_or(Fault::Network));
         if let Err(error) = &result {
+            if let Some(d) = &dashboard {
+                d.publish(crate::dashboard::Status {
+                    fault: Some(fault.map_or_else(
+                        || "Rejoining playback".to_owned(),
+                        |kind| format!("{} {error:#}", kind.advice()),
+                    )),
+                    ..Default::default()
+                })
+            }
             let transition = error.is::<CoordinatorAvailable>();
             if args.continuous
                 && let Some(kind) = fault
@@ -339,6 +395,7 @@ fn validate_args(args: &PlayerArgs) -> Result<()> {
 
 fn run_session(
     args: &PlayerArgs,
+    dashboard: Option<&crate::dashboard::Dashboard>,
     coordinator: &Coordinator,
     active_since: &mut Option<f64>,
     output: &mut Telemetry,
@@ -358,12 +415,18 @@ fn run_session(
     let mut backend =
         backend::create(args.backend, &args.media, args.decoder).map_err(backend_error)?;
     let measurement = backend.measurement();
-    let sync = Arc::new(Mutex::new(ClockSync::default()));
+    let sync = Arc::new(Mutex::new(ClockSync {
+        key: dashboard.map(|d| d.key.clone()),
+        ..Default::default()
+    }));
     let deadline = monotonic() + args.startup_timeout;
     // The pair's media contract is fixed. Preroll once before discovering the
     // current term so a slow decoder doesn't invalidate a pending handshake.
     let prepared = match coordinator {
-        Coordinator::Elected(route) if route.continuous_pair() => {
+        Coordinator::Elected(route)
+            if route.continuous_pair()
+                || (dashboard.is_some() && route.local_session().is_some()) =>
+        {
             let local = route
                 .local_session()
                 .context("missing pair configuration")?;
@@ -398,6 +461,7 @@ fn run_session(
                 if let Some(previous) = &session {
                     let mut expected = previous.clone();
                     expected.start = config.start;
+                    expected.transport = config.transport.clone();
                     ensure!(expected == config, "session changed during preparation");
                     if config.start.is_some() {
                         break (config, false);
@@ -487,6 +551,7 @@ fn run_session(
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
+                query.control_ack = sync.lock().unwrap().control_ack.take();
                 match request(
                     &coordinator,
                     if pair { None } else { term },
@@ -524,7 +589,12 @@ fn run_session(
                         // Our coordinator is now publishing this same local timeline.
                         shared.store(true, Ordering::Relaxed);
                     }
-                    Ok((updated, _)) if !local_playback && updated == original => {}
+                    Ok((updated, _))
+                        if !local_playback && {
+                            let mut expected = original.clone();
+                            expected.transport = updated.transport.clone();
+                            updated == expected
+                        } => {}
                     Err(e) if retryable(&e) => {
                         if local_playback && !pair {
                             shared.store(false, Ordering::Relaxed);
@@ -562,6 +632,11 @@ fn run_session(
         let mut first = true;
         let mut previous = -1;
         let mut decoder_offset = 0;
+        let mut next_status = 0.;
+        let mut delivery_ms = 0.;
+        let mut last_tick = None;
+        let mut last_revision = 0;
+        let mut silent = false;
         let holdover = if pair || term.is_some() {
             args.holdover_timeout.min(cluster::HOLDOVER)
         } else {
@@ -571,69 +646,129 @@ fn run_session(
             if let Some(error) = error.lock().unwrap().take() {
                 return Err(error);
             }
-            let (now, rtt, age, clock_error, epoch_shift, connected) = if local_playback && !pair {
-                (
-                    monotonic(),
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    shared.load(Ordering::Relaxed),
-                )
-            } else {
-                let sync = sync.lock().unwrap();
-                let local = clock.now();
-                let now = sync
-                    .estimate
-                    .now(local)
-                    .context("clock has not synchronized")?;
-                if let Some(active) = &sync.playing
-                    && *active != config
-                {
-                    // Read the new identity and its clock under the same lock.
-                    // The backend stays live, including any prefetched tail.
-                    config = active.clone();
-                    timeline.start = config.start.context("missing active start")?;
-                    let target = timeline.absolute_frame(now);
-                    if previous >= 0 {
-                        let last = previous + decoder_offset;
-                        decoder_offset = loop_offset(last, target, config.frames);
-                        // Do not submit an identical frame twice.
-                        previous = if target + decoder_offset == last {
-                            target
-                        } else {
-                            -1
-                        };
-                    }
-                    first = true;
-                    next_health = 0.0;
-                }
-                let age = if pair && sync.last_contact == 0.0 {
-                    0.0
-                } else if pair || term.is_some() {
-                    election_time() - sync.last_contact
+            let (now, rtt, age, clock_error, epoch_shift, connected, transport) =
+                if local_playback && !pair {
+                    (
+                        monotonic(),
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        shared.load(Ordering::Relaxed),
+                        sync.lock().unwrap().transport.clone(),
+                    )
                 } else {
-                    local - sync.estimate.last_update
+                    let mut sync = sync.lock().unwrap();
+                    let local = clock.now();
+                    let now = sync
+                        .estimate
+                        .now(local)
+                        .context("clock has not synchronized")?;
+                    if let Some(active) = &sync.playing
+                        && active.session_id != config.session_id
+                    {
+                        // Read the new identity and its clock under the same lock.
+                        // The backend stays live, including any prefetched tail.
+                        config = active.clone();
+                        timeline.start = config.start.context("missing active start")?;
+                        let target = sync.transport.position(timeline.absolute_frame(now)).frame;
+                        last_tick = None;
+                        if previous >= 0 {
+                            let last = previous + decoder_offset;
+                            decoder_offset = loop_offset(last, target, config.frames);
+                            // Do not submit an identical frame twice.
+                            previous = if target + decoder_offset == last {
+                                target
+                            } else {
+                                -1
+                            };
+                        }
+                        first = true;
+                        next_health = 0.0;
+                    }
+                    let age = if pair && sync.last_contact == 0.0 {
+                        0.0
+                    } else if pair || term.is_some() {
+                        election_time() - sync.last_contact
+                    } else {
+                        local - sync.estimate.last_update
+                    };
+                    // Only a live playback loop with recent clock contact can
+                    // consent. A polling thread alone is insufficient.
+                    if let Some(offer) = sync.offer.take()
+                        && let Some(key) = sync.key.as_deref()
+                        && previous >= 0
+                        && age < 0.5
+                        && offer.ready(&sync.transport, timeline.absolute_frame(now))
+                    {
+                        sync.control_ack = Some(offer.ack(key, &config.session_id, &args.node)?);
+                    }
+                    (
+                        now,
+                        sync.estimate.rtt,
+                        age,
+                        now - monotonic(),
+                        sync.epoch_shift,
+                        !pair || sync.last_contact != 0.0,
+                        sync.transport.clone(),
+                    )
                 };
-                (
-                    now,
-                    sync.estimate.rtt,
-                    age,
-                    now - monotonic(),
-                    sync.epoch_shift,
-                    !pair || sync.last_contact != 0.0,
-                )
-            };
             if !pair && age > holdover {
                 return Err(Reacquire("clock holdover expired; reacquire required".into()).into());
             }
-            let target = timeline.absolute_frame(now);
+            let tick = timeline.absolute_frame(now);
+            let position = transport.position(tick);
+            let target = position.frame;
+            let quiet = position.paused || position.muted;
+            if silent != quiet {
+                backend.silence(quiet)?;
+                silent = quiet;
+            }
+            let shared_now = connected && age <= holdover;
+            if let Some(d) = dashboard
+                // Report a completed transition only after the renderer
+                // has submitted the requested frame (or already holds it).
+                && (transport.pending(tick) || (previous >= 0 && last_revision == transport.revision))
+                && monotonic() >= next_status
+            {
+                d.publish(crate::dashboard::Status {
+                    session: config.session_id.clone(),
+                    shared: shared_now,
+                    position,
+                    revision: transport.revision,
+                    pending: transport.pending(tick),
+                    dropped,
+                    age,
+                    rtt: rtt * 1000.,
+                    offset_ms: (clock_error - epoch_shift) * 1000.,
+                    delivery_ms,
+                    ..Default::default()
+                });
+                next_status = monotonic() + 0.25;
+            }
+            if !transport.pending(tick) && transport.revision != last_revision {
+                if let Some(last) = last_tick
+                    && previous >= 0
+                    && target != previous + tick - last
+                    && target != previous
+                {
+                    let old = previous + decoder_offset;
+                    decoder_offset = loop_offset(old, target, config.frames);
+                    previous = if target + decoder_offset == old {
+                        target
+                    } else {
+                        -1
+                    };
+                    first = true;
+                }
+                last_revision = transport.revision;
+            }
             if target >= count {
                 break;
             }
             if target < 0 || target <= previous {
                 thread::sleep(Duration::from_secs_f64(
-                    (timeline.due((previous + 1).max(0)) - now).clamp(0.0001, 0.005),
+                    (timeline.due((tick + 1).max(0)) - now).clamp(0.0001, 0.005),
                 ));
                 continue;
             }
@@ -641,6 +776,7 @@ fn run_session(
             let decoder_frame = target + decoder_offset;
             backend.deliver(decoder_frame).map_err(backend_error)?;
             let oracle = monotonic(); // Measurement only; never drives frame selection.
+            delivery_ms = (oracle - dispatch) * 1000.;
             if first && args.continuous {
                 diagnostics::recovered();
             }
@@ -663,7 +799,7 @@ fn run_session(
                 output.record(
                     &json!({"event": "frame", "node": args.node, "mode": mode, "session_id": config.session_id,
                 "absolute_frame": target, "loop": loop_number, "frame": frame,
-                "scheduled": timeline.due(target), "oracle": oracle, "error_ms": (oracle - timeline.due(target)) * 1000.0,
+                "scheduled": timeline.due(tick), "oracle": oracle, "error_ms": (oracle - timeline.due(tick)) * 1000.0,
                 "clock_error_ms": clock_error * 1000.0, "rtt_ms": rtt * 1000.0, "sync_age_s": age,
                 "dropped": skipped, "measurement": measurement}),
             )?;
@@ -681,7 +817,7 @@ fn run_session(
                     output.record(&json!({"event": "health", "uptime_s":oracle,
                         "leader":leader, "term":election_term, "clock_offset_ms":if mode == "local" { 0.0 } else { (clock_error-epoch_shift)*1000.0 },
                         "deliver_ms":(oracle-dispatch)*1000.0, "session_elapsed_s":oracle-started,
-                        "submission_lateness_ms":(now + (oracle-dispatch) - timeline.due(target))*1000.0, "node": args.node, "mode": mode,
+                        "submission_lateness_ms":(now + (oracle-dispatch) - timeline.due(tick))*1000.0, "node": args.node, "mode": mode,
                         "session_id": config.session_id, "absolute_frame": target,
                         "loop": loop_number, "frame": frame, "delivered": delivered,
                         "dropped": dropped, "sync_age_s": age, "rtt_ms": rtt * 1000.0,
@@ -689,6 +825,7 @@ fn run_session(
                 }
                 next_health = oracle + if args.verbose_health { 1.0 } else { 10.0 };
             }
+            last_tick = Some(tick);
             previous = target;
             if target + 1 < count {
                 backend
@@ -745,6 +882,7 @@ mod tests {
     #[test]
     fn independent_pair_switches_only_after_valid_ready_for_a_running_session() {
         let local = Session {
+            transport: Default::default(),
             session_id: "local".into(),
             sequence: 1,
             fps: FrameRate::THIRTY,
@@ -759,7 +897,9 @@ mod tests {
         };
         assert!(state.estimate.observe(5.0, 5.0, 5.0, 5.0));
         let mut reply = Reply {
+            offer: None,
             config: Session {
+                transport: Default::default(),
                 session_id: "incumbent".into(),
                 start: Some(3600.0),
                 ..local.clone()
@@ -796,6 +936,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let coordinator = Coordinator::Static(listener.local_addr().unwrap().to_string());
         let original = Session {
+            transport: Default::default(),
             session_id: "playing".into(),
             sequence: 1,
             fps: FrameRate::THIRTY,
@@ -822,6 +963,7 @@ mod tests {
                 write_message(
                     &mut stream,
                     &Reply {
+                        offer: None,
                         config,
                         ready: vec![],
                         received: now,

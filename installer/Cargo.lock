@@ -6593,9 +6593,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "hex",
+ "hmac",
  "libc",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "uuid",
 ]
 
@@ -6614,6 +6617,7 @@ dependencies = [
  "pbkdf2",
  "rfd",
  "ring",
+ "security-framework",
  "semver",
  "serde",
  "serde_json",

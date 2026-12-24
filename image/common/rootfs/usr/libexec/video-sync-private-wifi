@@ -11,7 +11,13 @@ prefix="vs-$group-"
 dir=/run/private-wifi
 mkdir -p "$dir"
 child=
+dhcp=
 stop_radio() {
+    if [ -n "$dhcp" ]; then
+        kill "$dhcp" 2>/dev/null || :
+        wait "$dhcp" || :
+        dhcp=
+    fi
     if [ -n "$child" ]; then
         kill "$child" 2>/dev/null || :
         wait "$child" || :
@@ -87,6 +93,20 @@ serve() {
             continue
         fi
         failures=0
+        if [ -s /run/video-sync/dashboard.key ] && { [ -z "$dhcp" ] || ! kill -0 "$dhcp" 2>/dev/null; }; then
+            cat > "$dir/dhcp.conf" <<LEASES
+interface wlan0
+start 10.42.0.200
+end 10.42.0.239
+max_leases 40
+lease_file $dir/leases
+pidfile $dir/dhcp.pid
+option subnet 255.255.255.0
+option lease 300
+LEASES
+            udhcpd -f "$dir/dhcp.conf" &
+            dhcp=$!
+        fi
         # Some radios cannot scan in AP mode. An empty secondary AP
         # periodically returns to managed mode to find competing hosts.
         if [ "$rank" -gt 1 ] && printf '%s\n' "$status" | grep -Fqx 'num_sta[0]=0'; then

@@ -13,6 +13,9 @@ case "$1" in
         install -d -m 0755 -o player -g player /data/media
         install -d -m 0700 -o player -g player /data/state
         install -d -m 0750 -o player -g player /run/video-sync
+        if [ -f /data/dashboard.key ] && [ ! -L /data/dashboard.key ]; then
+            install -m 0600 -o player -g player /data/dashboard.key /run/video-sync/dashboard.key
+        fi
         if [ -s /data/developer ] && [ -s /data/authorized_keys ]; then
             # Keep test binaries separate from the small /run log and registry budget.
             mkdir -p /run/developer

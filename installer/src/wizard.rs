@@ -1,3 +1,4 @@
+mod dashboard;
 mod monitor;
 mod view;
 mod wifi_test;
@@ -104,6 +105,10 @@ enum Picker {
 }
 
 pub struct Wizard {
+    dashboard: dashboard::Panel,
+    single_network: bool,
+    save_install: bool,
+    install_name: Entity<InputState>,
     developer: bool,
     diagnostic: Option<Video>,
     public_key: Option<PathBuf>,
@@ -142,6 +147,13 @@ pub struct Wizard {
 impl Wizard {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut wizard = Self {
+            dashboard: dashboard::Panel::new(window, cx),
+            single_network: false,
+            save_install: true,
+            install_name: Self::input(window, cx, |i| {
+                i.placeholder("Installation name, e.g. North Gallery")
+                    .validate(|s, _| s.chars().count() <= 80)
+            }),
             developer: false,
             diagnostic: None,
             public_key: None,
@@ -235,7 +247,8 @@ impl Wizard {
     fn remove_player(&mut self, cx: &mut Context<Self>) {
         if self.players.len() > 1 {
             self.players.pop();
-            if self.developer && self.players.len() == 1 && self.connection == Connection::Private {
+            if !self.offline() && self.players.len() == 1 && self.connection == Connection::Private
+            {
                 self.connection = Connection::Wifi;
             }
             cx.notify();
@@ -243,7 +256,7 @@ impl Wizard {
     }
 
     fn offline(&self) -> bool {
-        self.players.len() == 1 && !self.developer
+        self.players.len() == 1 && !self.developer && !self.single_network
     }
 
     fn steps(&self) -> &'static [Step] {
@@ -744,7 +757,7 @@ impl Wizard {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() || self.result.is_some() || self.batch.is_some() {
+        if self.dashboard.open || self.busy() || self.result.is_some() || self.batch.is_some() {
             return;
         }
         if self.step != Step::Review {
@@ -768,6 +781,8 @@ impl Wizard {
         }
 
         let request = ExportRequest {
+            dashboard: (self.save_install && !self.offline())
+                .then(|| self.install_name.read(cx).value().to_string()),
             base_images: self.bases.clone(),
             players: self
                 .players
@@ -818,8 +833,10 @@ impl Wizard {
             };
             match destination {
                 Some(folder) => provision::export(request, &folder, report).map(Prepared::Files),
-                None => provision::prepare(request, &report)
-                    .map(|(batch, _)| Prepared::Cards(Arc::new(batch))),
+                None => provision::prepare(request, &report).and_then(|(batch, _)| {
+                    batch.save_dashboard(&report)?;
+                    Ok(Prepared::Cards(Arc::new(batch)))
+                }),
             }
         });
         cx.spawn_in(window, async move |wizard, cx| {

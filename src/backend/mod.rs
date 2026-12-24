@@ -59,6 +59,9 @@ impl Decoder {
 }
 
 pub trait PlaybackBackend {
+    fn silence(&mut self, _: bool) -> Result<()> {
+        Ok(())
+    }
     fn measurement(&self) -> &'static str;
     fn prepare(&mut self, session: &Session, deadline: f64) -> Result<()>;
     fn deliver(&mut self, absolute: i64) -> Result<()>;

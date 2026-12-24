@@ -7,7 +7,27 @@ while :; do
             [ -e "$device" ] || continue
             interface=${device##*/}
             ip link set dev "$interface" up
-            exec udhcpc -f -i "$interface" -p "/run/udhcpc.$interface.pid"
+            # Try DHCP first. Continue looking for a router on isolated switches.
+            udhcpc -f -i "$interface" -p "/run/udhcpc.$interface.pid" &
+            client=$!
+            local_pid=
+            trap 'kill "$client" ${local_pid:-} 2>/dev/null || :; exit 0' TERM INT
+            sleep 8
+            while kill -0 "$client" 2>/dev/null; do
+                if ip -4 addr show dev "$interface" | grep -q 'scope global'; then
+                    if [ -n "$local_pid" ]; then
+                        kill "$local_pid" 2>/dev/null || :
+                        wait "$local_pid" || :
+                        local_pid=
+                    fi
+                elif [ -z "$local_pid" ] || ! kill -0 "$local_pid" 2>/dev/null; then
+                    zcip -f "$interface" /usr/libexec/video-sync-link-local &
+                    local_pid=$!
+                fi
+                sleep 3
+            done
+            if [ -n "$local_pid" ]; then kill "$local_pid" 2>/dev/null || :; fi
+            exit 1
         done
     elif [ ! -s /data/private-wifi ] && [ -s /data/wpa_supplicant.conf ] && [ -e /sys/class/net/wlan0 ]; then
         exec udhcpc -f -i wlan0 -p /run/udhcpc.wlan0.pid

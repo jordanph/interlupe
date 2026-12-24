@@ -24,6 +24,7 @@ fn hevc_decodes_prefetched_loops_and_recovers_after_skipping() {
 fn check_loops(path: &str, decoder: Decoder) {
     let mut backend = backend::create(BackendKind::Gstreamer, Path::new(path), decoder).unwrap();
     let session = Session {
+        transport: Default::default(),
         session_id: "decode-test".into(),
         sequence: 1,
         fps: FrameRate::THIRTY,
@@ -56,6 +57,7 @@ fn mismatched_media_never_finishes_preparing() {
     )
     .unwrap();
     let session = Session {
+        transport: Default::default(),
         session_id: "mismatch".into(),
         sequence: 1,
         fps: FrameRate::THIRTY,
@@ -173,6 +175,7 @@ fn failed_preparation_never_announces_ready() {
 #[ignore = "requires generated H.264/HEVC media and native GStreamer decoder plugins"]
 fn wrong_decoder_rejects_codec_before_preroll() {
     let session = Session {
+        transport: Default::default(),
         session_id: "codec-mismatch".into(),
         sequence: 1,
         fps: FrameRate::THIRTY,

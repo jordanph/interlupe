@@ -9,4 +9,5 @@ pub mod protocol;
 pub mod rate;
 pub mod timeline;
 
+pub mod dashboard;
 pub mod telemetry;

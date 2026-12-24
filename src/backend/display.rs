@@ -38,6 +38,7 @@ fn matching_hdmi_connector(drm: &Path, width: u32, height: u32) -> Option<i32> {
 /// Submission timestamps are not DRM page-flip or photon timestamps.
 pub struct GstDisplay {
     audio: Option<super::audio::Output>,
+    silent: bool,
     audio_path: Option<PathBuf>,
     decode: GstDecode,
     pipeline: gst::Pipeline,
@@ -78,6 +79,7 @@ impl GstDisplay {
             .context("missing display sink")?;
         Ok(Self {
             audio: None,
+            silent: false,
             audio_path: None,
             decode,
             pipeline,
@@ -103,6 +105,13 @@ impl GstDisplay {
 }
 
 impl PlaybackBackend for GstDisplay {
+    fn silence(&mut self, silent: bool) -> Result<()> {
+        self.silent = silent;
+        if silent && let Some(audio) = &self.audio {
+            audio.silence();
+        }
+        Ok(())
+    }
     fn measurement(&self) -> &'static str {
         "kms_frame_submission"
     }
@@ -203,7 +212,9 @@ impl PlaybackBackend for GstDisplay {
         self.source
             .push_buffer(buffer)
             .context("submit KMS frame")?;
-        if let Some(audio) = &self.audio {
+        if !self.silent
+            && let Some(audio) = &self.audio
+        {
             audio.submit(absolute);
         }
         self.submitted += 1;
@@ -308,6 +319,7 @@ mod tests {
         )
         .unwrap();
         let session = Session {
+            transport: Default::default(),
             session_id: "incompatible-display".into(),
             sequence: 1,
             fps: FrameRate::THIRTY,
@@ -350,6 +362,7 @@ mod tests {
             None
         });
         let session = Session {
+            transport: Default::default(),
             session_id: "display-test".into(),
             sequence: 1,
             fps: FrameRate::THIRTY,

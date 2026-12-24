@@ -35,11 +35,11 @@ PATH="$(brew --prefix e2fsprogs)/sbin:$PATH" \
 ## Prepare a set of cards
 
 1. In **Players**, add 1–16 players. Give each player a name and an H.264 MP4. Clips may show different content. Each must use 8-bit 4:2:0 video, fit within 1920 × 1080, start at timestamp zero on a keyframe, and use a constant 23.976, 24, 25, 29.97 or 30 fps with B-frames disabled. Keep keyframes at most two seconds apart (47, 48, 50, 59 or 60 frames respectively). All clips must have the same rate and frame count. Older player images support only 30 fps.
-2. [Developer Mode](../docs/developer-mode.md) enables SSH and the live monitor with existing Wi-Fi or Ethernet for a single player. Empty players default to the bundled [two-minute Big Buck Bunny diagnostic](resources/Big-Buck-Bunny.txt) while Developer Mode is on. Choose another video to override it per player. With Developer Mode off, a single player skips **Network** and loops its video offline. For multiple players, **Private Wi-Fi** is the default. Enter the two-letter country code for the installation. The app generates a new WPA2 key for the batch. Use a current base image for every board. Keep the images private and write all cards from the same batch.
+2. [Developer Mode](../docs/developer-mode.md) enables SSH and the live monitor with existing Wi-Fi or Ethernet for a single player. Empty players default to the bundled [two-minute Big Buck Bunny diagnostic](resources/Big-Buck-Bunny.txt) while Developer Mode is on. Choose another video to override it per player. With Dashboard networking and Developer Mode off, a single player skips **Network** and loops its video offline. For multiple players, **Private Wi-Fi** is the default. Enter the two-letter country code for the installation. The app generates a new WPA2 key for the batch. Use a current base image for every board. Keep the images private and write all cards from the same batch.
 
    With private Wi-Fi, the first player in the list has the shortest wait before hosting. Any player can host if started alone. No router, internet connection or Mac is needed during playback. Players continue looping locally through network loss and rejoin when a quorum can communicate. See [hardware checks](../image/README.md#private-wi-fi).
 
-   Alternatively, choose **Ethernet** or **Existing Wi-Fi**. Ethernet uses DHCP. Connect each player with a supported USB Ethernet adapter, such as one based on the RTL8152 or AX88179. For Wi-Fi, enter the country code, network name and password for a shared 2.4 GHz WPA2 Personal network. The app stores the derived WPA2 key inside each Wi-Fi card image. Keep those images private.
+   Alternatively, choose **Ethernet** or **Existing Wi-Fi**. Ethernet tries DHCP first and current images fall back to link-local addressing. Connect each player with a supported USB Ethernet adapter, such as one based on the RTL8152 or AX88179. For Wi-Fi, enter the country code, network name and password for a shared 2.4 GHz WPA2 Personal network. The app stores the derived WPA2 key inside each Wi-Fi card image. Keep those images private.
 
    For **Existing Wi-Fi**, when you continue, choose **Skip Test** if you’re away from the network. If you’re nearby, choose **Test Wi-Fi** and allow Location Services when prompted. macOS requires this permission to show nearby network names. The installer never requests coordinates. If you declined, enable the installer under **System Settings → Privacy & Security → Location Services**. The test checks for a matching 2.4 GHz WPA2 Personal network, then disconnects your Mac from Wi-Fi and tries to join with the entered password. You may need to reconnect to your previous network manually. If the test fails, edit the details or select **Continue** to retry or skip. The test checks the Mac’s connection only.
 
@@ -69,3 +69,59 @@ Choose an export folder in **Output** and select **Create images** in **Review**
 Insert each card in its assigned Pi and attach HDMI before powering on.
 
 For networked players, the installer adds the same 12-hex-character UUID suffix to the network names in a batch. A player labelled `video-a` might be reachable as `video-a-6c1eb98504a2.local`. All cards in a batch share the same peer list. If you need replacements after closing the wizard, use saved image files or rewrite the entire set together to get matching addresses. For existing networks, the LAN must pass local multicast and allow the players to reach one another over TCP. Guest networks with client isolation cannot run a multi-player installation.
+
+## Dashboard
+
+Use a base image labelled `vs-dashboard-v2`. For one player, select
+**Connect this player to Wi-Fi or Ethernet for Dashboard** on Players.
+Leaving that option and Developer Mode off preserves offline setup.
+On Review, keep **Save to Dashboard on this Mac** selected and give the
+installation a name. Each new batch gets a new identity. Preparing a card
+set saves its entry even if you leave before writing the first card.
+
+Open **Dashboard** at the bottom left. Open an installation to see the
+players, their assigned files and the current leader. Select **Details**
+for diagnostics. Previews are local stills generated from source videos.
+Health is sampled independently on each player. The reported positions and
+clock mappings cannot establish physical HDMI alignment. A missing response
+only indicates that the Mac cannot reach that player.
+
+- **Existing Wi-Fi and Ethernet** use the saved batch-specific `.local`
+  names. Connect the Mac to the same LAN. Multicast DNS and TCP 9402 must
+  be reachable. On an isolated switch, plug the Mac into that switch and
+  allow time for IPv4 link-local addressing.
+- **Private Wi-Fi** uses **Join network** and may disconnect the Mac from
+  its current Wi-Fi. Allow Location Services for network scans. The player
+  hosting the radio leases a management address. Use the Mac Wi-Fi menu
+  to return to your usual network or join again if the host changes.
+- **Older images** can still use **Live monitor** if provisioned with
+  Developer Mode. For full controls, prepare a new batch with the current
+  base image and rewrite all cards together.
+
+For pause and play the leader proposes a transition roughly two seconds
+ahead on the shared frame clock. Every configured player, including the
+leader, must acknowledge the same proposal from its playback loop within
+one second. Without fresh unanimous agreement the proposal expires and
+playback stays unchanged. Once agreed, the leader publishes the signed
+transition. A failure after agreement can still prevent delivery. The app
+disables the controls while waiting and checks the resulting state on each
+player. If confirmation times out, check the status of each player.
+Restart, mute and seek use the existing one-second schedule without a vote. Seek accepts minutes and
+seconds and preserves pause. Restart resumes from the beginning. Wait for
+the players to confirm the transition. A partitioned player can continue
+independently until it rejoins. Closing the Mac app leaves playback alone.
+Powering off the entire set resets playback to its normal startup state.
+
+Use **Manage** to rename the installation locally, export access or forget
+it. To transfer access, save an encrypted `.vsync` file with a password of
+at least 12 characters. Choose **Add existing** on the second Mac and enter
+the same password. This transfers credentials and metadata, excluding video
+and thumbnail files. Keep a backup before forgetting an installation.
+Forgetting removes local credentials and previews. It does not revoke copies.
+
+Installation records live under `~/Library/Application Support/Video Sync/Installations`.
+The management key and private Wi-Fi key are stored in Keychain. Protect
+all provisioned images and SD cards as credentials. Use a trusted LAN.
+Management requests and replies use HMAC-SHA256 and fresh challenges.
+Telemetry is visible on the network. The existing election network still
+assumes trusted peers. Do not expose the players to the internet.
