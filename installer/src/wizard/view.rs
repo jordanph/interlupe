@@ -227,7 +227,7 @@ impl Wizard {
                         wizard.set_developer(*enabled, cx);
                     })))
                 .when(self.developer, |view| view
-                    .child(muted(cx).child("Empty players use the two-minute Big Buck Bunny test clip. Enables SSH, test deployments and reboot access for the selected key on every card. Use a trusted network."))
+                    .child(muted(cx).child("Empty players use the two-minute Big Buck Bunny test clip with stereo audio. Enables SSH, test deployments and reboot access for the selected key on every card. Use a trusted network."))
                     .child(self.file_row("public-key","SSH public key".into(),self.public_key.as_deref(), Picker::PublicKey,cx))
                     .child(Checkbox::new("verbose").label("Log health every second and record frame gaps").checked(self.verbose)
                         .on_click(cx.listener(|wizard, enabled, _, cx| {wizard.verbose = *enabled; cx.notify();})))

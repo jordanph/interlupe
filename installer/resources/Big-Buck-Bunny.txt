@@ -3,5 +3,6 @@ https://www.bigbuckbunny.org/
 Creative Commons Attribution 3.0
 https://creativecommons.org/licenses/by/3.0/
 
-Video Sync diagnostic edit: minutes 1–3, silent H.264 re-encode with
-frame counter, elapsed time, loop countdown and binary frame markers.
+Video Sync diagnostic edit: minutes 1–3, H.264 video with frame counter,
+elapsed time, loop countdown and binary frame markers. Stereo AAC audio
+from the same excerpt fades in and out over 20 ms at each end.

@@ -926,6 +926,13 @@ mod diagnostic_tests {
     fn diagnostic_passes_installation_validation() {
         let path = diagnostic_path(&std::env::current_exe().unwrap());
         let clip = provision::inspect_clip(&path, |_| {}).unwrap();
+        let stream = video_sync::media::read_stream(
+            &path,
+            video_sync::clock::monotonic() + 30.0,
+            clip.frames,
+        )
+        .unwrap();
+        assert_eq!(stream.audio, Some(video_sync::media::Audio::Aac));
         assert_eq!(
             (clip.width, clip.height, clip.frames, clip.fps),
             (1920, 1080, 3600, video_sync::rate::FrameRate::THIRTY)
