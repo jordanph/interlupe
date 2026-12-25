@@ -254,6 +254,115 @@ pub fn query(host: &str, node: &str, key: &str, cmd: Command, status: &Status) -
     result.map_err(anyhow::Error::msg)
 }
 
+/// Run on a background thread. The existing v2 renderer only publishes a
+/// completed paused revision after delivering (or already holding) its frame.
+/// Keep the shared media position frozen until every renderer has done so.
+pub fn seek_group(
+    players: &[(String, String)], // (address, node)
+    key: &str,
+    initial: &Status,
+    frame: u32,
+) -> Result<Status> {
+    let leader = players
+        .iter()
+        .position(|(_, name)| Some(name) == initial.leader.as_ref())
+        .context("No seek leader")?;
+    let send = |cmd, status: &Status| {
+        let (host, node) = &players[leader];
+        query(host, node, key, cmd, status)
+    };
+    let wait = |revision, paused, target| -> Result<Status> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        loop {
+            let samples = thread::scope(|scope| {
+                players
+                    .iter()
+                    .map(|(host, node)| {
+                        scope.spawn(move || {
+                            query(host, node, key, Command::Status, &Status::default())
+                        })
+                    })
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|h| h.join().expect("status worker panicked").ok())
+                    .collect::<Vec<_>>()
+            });
+            ensure!(
+                std::time::Instant::now() < deadline,
+                "Timed out waiting for every player. Check playback before retrying"
+            );
+            if seek_ready(&samples, initial, revision, paused, target)? {
+                return Ok(samples[leader].clone().unwrap());
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
+    };
+
+    let mut held = if initial.position.paused {
+        wait(initial.revision, true, None)?
+    } else {
+        send(Command::Pause, initial).context("Could not pause for seek")?;
+        wait(initial.revision + 1, true, None).context("Could not confirm pause")?
+    };
+    if held.position.frame != i64::from(frame) {
+        send(Command::Seek(frame), &held).context("Could not seek while paused")?;
+        held = wait(held.revision + 1, true, Some(frame))
+            .context("Could not confirm the requested frame")?;
+    }
+    if initial.position.paused {
+        return Ok(held);
+    }
+    send(Command::Play, &held).context("Could not resume after seek")?;
+    wait(held.revision + 1, false, None).context("Could not confirm playback after seek")
+}
+
+fn seek_ready(
+    samples: &[Option<Status>],
+    initial: &Status,
+    revision: u64,
+    paused: bool,
+    target: Option<u32>,
+) -> Result<bool> {
+    let mut ready = !samples.is_empty();
+    let mut frame = target.map(i64::from);
+    for sample in samples {
+        let Some(s) = sample else {
+            ready = false;
+            continue;
+        };
+        ensure!(
+            s.session == initial.session
+                && s.revision <= revision
+                && s.leader
+                    .as_ref()
+                    .is_none_or(|l| Some(l) == initial.leader.as_ref()),
+            "Playback or leader changed during seek"
+        );
+        if !s.shared
+            || s.leader.is_none()
+            || s.pending
+            || s.revision < revision
+            || s.fault.is_some()
+        {
+            ready = false;
+            continue;
+        }
+        ensure!(
+            s.group_ready_supported
+                && s.position.paused == paused
+                && s.position.muted == initial.position.muted,
+            "Player state changed during seek"
+        );
+        if paused {
+            ensure!(
+                *frame.get_or_insert(s.position.frame) == s.position.frame,
+                "Players did not reach the same seek frame"
+            );
+        }
+    }
+    Ok(ready)
+}
+
 #[derive(Clone)]
 pub(crate) struct Dashboard {
     pub key: String,
@@ -379,5 +488,80 @@ impl Status {
                 .map(|s| s.trim().to_owned())
                 .min()
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seek_requires_fresh_matching_frames_before_release() {
+        let held = Status {
+            group_ready_supported: true,
+            session: "session".into(),
+            leader: Some("left".into()),
+            revision: 5,
+            shared: true,
+            position: Position {
+                frame: 1830,
+                paused: true,
+                muted: true,
+            },
+            ..Default::default()
+        };
+        let check = |other| seek_ready(&[Some(held.clone()), other], &held, 5, true, Some(1830));
+        assert!(check(Some(held.clone())).unwrap());
+        assert!(!check(None).unwrap());
+        for other in [
+            Status {
+                pending: true,
+                ..held.clone()
+            },
+            Status {
+                revision: 4,
+                ..held.clone()
+            },
+            Status {
+                shared: false,
+                ..held.clone()
+            },
+            Status {
+                fault: Some("decoder".into()),
+                ..held.clone()
+            },
+        ] {
+            assert!(!check(Some(other)).unwrap());
+        }
+        for other in [
+            Status {
+                revision: 6,
+                ..held.clone()
+            },
+            Status {
+                leader: Some("right".into()),
+                ..held.clone()
+            },
+            Status {
+                session: "replacement".into(),
+                ..held.clone()
+            },
+            Status {
+                position: Position {
+                    frame: 1829,
+                    ..held.position
+                },
+                ..held.clone()
+            },
+            Status {
+                position: Position {
+                    muted: false,
+                    ..held.position
+                },
+                ..held.clone()
+            },
+        ] {
+            assert!(check(Some(other)).is_err());
+        }
     }
 }

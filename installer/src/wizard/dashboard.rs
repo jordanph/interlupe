@@ -27,6 +27,8 @@ pub(super) struct Panel {
     manage: bool,
     transfer: bool,
     busy: bool,
+    // Background seeks continue if the user leaves and reopens an installation.
+    seeking: std::collections::BTreeSet<String>,
 }
 #[derive(Default)]
 struct Sample {
@@ -148,6 +150,7 @@ impl Panel {
             manage: false,
             transfer: false,
             busy: false,
+            seeking: Default::default(),
         }
     }
     fn live(&self, i: usize, j: usize) -> Option<&Status> {
@@ -277,10 +280,12 @@ impl Wizard {
         let Some((j, status)) = d.leader(i) else {
             return;
         };
-        let toggle = matches!(cmd, Command::Play | Command::Pause);
+        let seeking = matches!(cmd, Command::Seek(_));
+        let group = matches!(cmd, Command::Play | Command::Pause | Command::Seek(_));
         if status.pending
             || d.busy
-            || (toggle && !d.agreed(i, &status.session, status.revision, status.position.paused))
+            || d.seeking.contains(&d.items[i].id)
+            || (group && !d.agreed(i, &status.session, status.revision, status.position.paused))
         {
             return;
         }
@@ -289,8 +294,14 @@ impl Wizard {
         let status = status.clone();
         let item = d.items[i].clone();
         let generation = d.generation;
+        let id = item.id.clone();
+        if seeking {
+            d.seeking.insert(id.clone());
+        }
         d.busy = true;
-        d.message = if toggle {
+        d.message = if seeking {
+            "Seeking… Waiting for every player to reach the requested frame."
+        } else if group {
             "Waiting for every player to agree…"
         } else {
             "Sending command…"
@@ -300,17 +311,29 @@ impl Wizard {
         cx.spawn(async move |wizard, cx| {
             let result = cx
                 .background_spawn(async move {
+                    let key = item.credentials()?.key;
+                    if let Command::Seek(frame) = cmd {
+                        let players = item.players.iter().enumerate()
+                            .map(|(index, p)| (item.address(index), p.name.clone()))
+                            .collect::<Vec<_>>();
+                        return video_sync::dashboard::seek_group(&players, &key, &status, frame);
+                    }
                     query(
                         &item.address(j),
                         &item.players[j].name,
-                        &item.credentials()?.key,
+                        &key,
                         cmd,
                         &status,
                     )
                 })
                 .await;
-            // A successful response means the command was scheduled, not
-            // that it has executed. Keep the lock across old status polls.
+            if seeking {
+                let _ = wizard.update(cx, |w, cx| {
+                    w.dashboard.seeking.remove(&id);
+                    cx.notify();
+                });
+            }
+            // Keep controls locked until the panel's own polls catch up.
             let deadline = Instant::now() + Duration::from_secs(8);
             loop {
                 let waiting = wizard
@@ -320,15 +343,17 @@ impl Wizard {
                             return false;
                         }
                         let (busy, message) = match &result {
+                            Err(e) if seeking => (false, format!("Seek interrupted. {e:#}. Check the players. If paused, use Play all to resume.")),
                             Err(e) => (false, format!("Could not confirm command. {e:#}")),
+                            Ok(done) if seeking && d.agreed(i, &session, done.revision, done.position.paused) => (false, String::new()),
                             Ok(_)
-                                if toggle
+                                if group && !seeking
                                     && d.agreed(i, &session, revision, cmd == Command::Pause) =>
                             {
                                 (false, String::new())
                             }
                             Ok(_)
-                                if !toggle
+                                if !group
                                     && d.leader(i).is_some_and(|(_, s)| {
                                         s.session == session && s.revision >= revision && !s.pending
                                     }) =>
@@ -340,6 +365,7 @@ impl Wizard {
                                 "Couldn’t confirm playback. Check the players before retrying."
                                     .into(),
                             ),
+                            Ok(_) if seeking => (true, "Seeking… Confirming playback.".into()),
                             Ok(_) => (true, "Waiting for playback confirmation…".into()),
                         };
                         if d.busy != busy || d.message != message {
@@ -474,7 +500,8 @@ impl Wizard {
             let online = (0..total).filter(|j| d.live(i, *j).is_some()).count();
             let leader = d.leader(i);
             let active = leader.map(|(_, s)| s);
-            let disabled = d.busy || active.is_none_or(|s| s.pending);
+            let seeking = d.seeking.contains(&item.id);
+            let disabled = seeking || d.busy || active.is_none_or(|s| s.pending);
             page = page
                 .child(
                     row()
@@ -561,7 +588,9 @@ impl Wizard {
                         row()
                             .flex_wrap()
                             .child(div().text_lg().font_weight(FontWeight::BOLD).child(
-                                if d.busy || s.pending {
+                                if seeking {
+                                    "Seeking…"
+                                } else if d.busy || s.pending {
                                     "Updating…"
                                 } else if paused {
                                     "Paused"
@@ -622,7 +651,9 @@ impl Wizard {
                                 Button::new("seek")
                                     .outline()
                                     .label("Seek")
-                                    .disabled(disabled)
+                                    .disabled(
+                                        disabled || !d.agreed(i, &s.session, s.revision, paused),
+                                    )
                                     .on_click(cx.listener(move |w, _, _, cx| {
                                         if let Some(frame) = parse_position(
                                             &w.dashboard.seek.read(cx).value(),
@@ -639,9 +670,10 @@ impl Wizard {
                             ),
                     );
                 if (0..total).any(|j| d.live(i, j).is_some_and(|p| !p.group_ready_supported)) {
-                    playback = playback.child(
-                        muted(cx).child("Update every player to use synchronized play and pause."),
-                    );
+                    playback = playback
+                        .child(muted(cx).child(
+                            "Update every player to use synchronized play, pause and seek.",
+                        ));
                 } else if online != total
                     || (0..total).any(|j| {
                         d.live(i, j).is_none_or(|p| {
@@ -649,7 +681,7 @@ impl Wizard {
                         })
                     })
                 {
-                    playback=playback.child(muted(cx).child("Play and pause require all players to be connected and on the same timeline."));
+                    playback=playback.child(muted(cx).child("Play, pause and seek require all players to be connected and on the same timeline."));
                 }
                 page = page.child(playback);
             } else {

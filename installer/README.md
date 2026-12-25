@@ -106,10 +106,18 @@ playback stays unchanged. Once agreed, the leader publishes the signed
 transition. A failure after agreement can still prevent delivery. The app
 disables the controls while waiting and checks the resulting state on each
 player. If confirmation times out, check the status of each player.
-Restart, mute and seek use the existing one-second schedule without a vote. Seek accepts minutes and
-seconds and preserves pause. Restart resumes from the beginning. Wait for
-the players to confirm the transition. A partitioned player can continue
-independently until it rejoins. Closing the Mac app leaves playback alone.
+Restart and mute use a one-second schedule. Restart resumes from the beginning.
+
+**Seek** accepts minutes and seconds within the video. Keep the app open
+until seeking finishes. With v2 players the Mac pauses a playing group,
+seeks while paused, and waits for every player to report the same target
+frame before requesting synchronized play. A paused group stays paused.
+Mute is preserved. Allow several seconds for the scheduled steps. The
+players may show the new still at different times while decoding.
+If a confirmation times out or the leader changes, check each player
+before retrying. Quitting the app during a seek can leave playback paused.
+Use **Play all** once the group is ready. During ordinary playback closing
+the app leaves the players running.
 Powering off the entire set resets playback to its normal startup state.
 
 Use **Manage** to rename the installation locally, export access or forget

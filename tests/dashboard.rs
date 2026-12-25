@@ -5,7 +5,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use video_sync::dashboard::{Command as Action, Status, query};
+use video_sync::dashboard::{Command as Action, Status, query, seek_group};
 struct Players(Vec<Child>, std::path::PathBuf);
 impl Drop for Players {
     fn drop(&mut self) {
@@ -93,8 +93,13 @@ fn managed_player() {
     send(Action::Mute(true), &playing).unwrap();
     let muted = wait(4);
     assert!(muted.position.muted);
-    send(Action::Restart, &muted).unwrap();
-    assert!(wait(5).position.frame < 30);
+    let group = [(endpoint.clone(), "left".to_owned())];
+    let resumed = seek_group(&group, &key, &muted, 89).unwrap();
+    assert!(resumed.position.muted && !resumed.position.paused);
+    assert!(resumed.position.frame >= 89);
+    assert_eq!(resumed.dropped, muted.dropped);
+    send(Action::Restart, &resumed).unwrap();
+    assert!(wait(resumed.revision + 1).position.frame < 30);
 }
 
 #[test]
@@ -185,6 +190,14 @@ fn run_pair(missing_third: bool) {
             error.to_string().contains("Not all players agreed"),
             "{error}"
         );
+        // Even a client with an outdated player list cannot bypass the
+        // leader's requirement that all configured renderers pause first.
+        let peers = [
+            (addr[2].clone(), "left".into()),
+            (addr[3].clone(), "right".into()),
+        ];
+        let err = seek_group(&peers, &key, &initial[leader], 45).unwrap_err();
+        assert!(format!("{err:#}").contains("Not all players agreed"));
         thread::sleep(Duration::from_millis(1400));
         let still_playing = wait(0);
         for i in 0..2 {
@@ -205,7 +218,22 @@ fn run_pair(missing_third: bool) {
     for s in &recovered {
         assert_eq!(s.position, paused[0].position);
     }
+    let group = [
+        (addr[2].clone(), "left".into()),
+        (addr[3].clone(), "right".into()),
+    ];
+    let sought = seek_group(&group, &key, &recovered[0], 0).unwrap();
+    assert!(sought.position.paused);
+    assert_eq!(sought.position.frame, 0);
+    let same = seek_group(&group, &key, &sought, 0).unwrap();
+    assert_eq!(same.revision, sought.revision);
     let leader = usize::from(recovered[0].leader.as_deref() == Some("right"));
-    get(leader, Action::Play, &recovered[leader]).unwrap();
-    assert!(wait(2).iter().all(|s| !s.position.paused));
+    get(leader, Action::Play, &sought).unwrap();
+    let playing = wait(sought.revision + 1);
+    let resumed = seek_group(&group, &key, &playing[leader], 89).unwrap();
+    for (s, before) in wait(resumed.revision).iter().zip(playing) {
+        assert!(!s.position.paused);
+        assert!(s.position.frame >= 89);
+        assert_eq!(s.dropped, before.dropped);
+    }
 }
