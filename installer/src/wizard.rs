@@ -39,7 +39,7 @@ enum Output {
 
 enum Prepared {
     Cards(Arc<provision::Batch>),
-    Files(ExportResult),
+    Files(ExportResult, Arc<provision::Batch>),
 }
 
 struct PlayerDraft {
@@ -108,6 +108,8 @@ pub struct Wizard {
     dashboard: dashboard::Panel,
     single_network: bool,
     save_install: bool,
+    editing: Option<crate::installations::Installation>,
+    retry_save: Option<Arc<provision::Batch>>,
     install_name: Entity<InputState>,
     developer: bool,
     diagnostic: Option<Video>,
@@ -150,6 +152,8 @@ impl Wizard {
             dashboard: dashboard::Panel::new(window, cx),
             single_network: false,
             save_install: true,
+            editing: None,
+            retry_save: None,
             install_name: Self::input(window, cx, |i| {
                 i.placeholder("Installation name, e.g. North Gallery")
                     .validate(|s, _| s.chars().count() <= 80)
@@ -405,7 +409,7 @@ impl Wizard {
         if self.step == Step::Write && !self.confirmed_writes.is_empty() && self.players.len() > 1 {
             let dialog=rfd::AsyncMessageDialog::new().set_parent(window)
                 .set_title("Leave this set of cards?")
-                .set_description("Going back creates a new set of player addresses. To keep the cards in sync, finish this set now or rewrite all players together later.")
+                .set_description("Leaving discards this batch’s verification progress. Finish all cards to save setup changes.")
                 .set_buttons(rfd::MessageButtons::OkCancelCustom("Stay".into(),"Leave set".into()));
             self.dialog_open = true;
             cx.notify();
@@ -442,6 +446,7 @@ impl Wizard {
         self.furthest = self.furthest.max(step);
         self.error = None;
         self.show_validation = false;
+        self.retry_save = None;
         self.result = None;
         self.batch = None;
         self.active = 0;
@@ -725,8 +730,9 @@ impl Wizard {
                 return;
             }
             let (send, receive) = async_channel::unbounded();
+            let source = batch.clone();
             let job = cx.background_spawn(async move {
-                flash::write_card(&batch, index, &card, move |message| {
+                flash::write_card(&source, index, &card, move |message| {
                     let _ = send.try_send(message);
                 })
             });
@@ -745,12 +751,46 @@ impl Wizard {
                     wizard.percent = None;
                     match result {
                         Ok(()) => {
-                            wizard.confirmed_writes.insert(index);
+                            if record_write(&mut wizard.confirmed_writes, index, batch.images.len())
+                            {
+                                wizard.finish_dashboard(batch, cx);
+                            }
                         }
                         Err(error) => wizard.card_failure(error.context(target), window, cx),
                     }
                     cx.notify();
                 });
+            });
+        })
+        .detach();
+    }
+
+    fn finish_dashboard(&mut self, batch: Arc<provision::Batch>, cx: &mut Context<Self>) {
+        if batch.installation().is_none() {
+            return;
+        }
+        self.error = None;
+        self.progress = Some("Saving installation and previews…".into());
+        cx.spawn(async move |wizard, cx| {
+            let source = batch.clone();
+            let result = cx
+                .background_spawn(async move { source.save_dashboard() })
+                .await;
+            let _ = wizard.update(cx, |wizard, cx| {
+                wizard.progress = None;
+                match result {
+                    Ok(()) => {
+                        wizard.editing = batch.installation().cloned();
+                        wizard.retry_save = None;
+                    }
+                    Err(e) => {
+                        wizard.error = Some(format!(
+                            "Output complete, but Dashboard couldn’t save this setup. {e:#}"
+                        ));
+                        wizard.retry_save = Some(batch);
+                    }
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -781,8 +821,12 @@ impl Wizard {
         }
 
         let request = ExportRequest {
-            dashboard: (self.save_install && !self.offline())
-                .then(|| self.install_name.read(cx).value().to_string()),
+            dashboard: (self.save_install && !self.offline()).then(|| {
+                provision::DashboardRequest {
+                    name: self.install_name.read(cx).value().to_string(),
+                    previous: self.editing.clone(),
+                }
+            }),
             base_images: self.bases.clone(),
             players: self
                 .players
@@ -832,11 +876,10 @@ impl Wizard {
                 let _ = send.try_send(message);
             };
             match destination {
-                Some(folder) => provision::export(request, &folder, report).map(Prepared::Files),
-                None => provision::prepare(request, &report).and_then(|(batch, _)| {
-                    batch.save_dashboard(&report)?;
-                    Ok(Prepared::Cards(Arc::new(batch)))
-                }),
+                Some(folder) => provision::export(request, &folder, report)
+                    .map(|(result, batch)| Prepared::Files(result, Arc::new(batch))),
+                None => provision::prepare(request, &report)
+                    .map(|(batch, _)| Prepared::Cards(Arc::new(batch))),
             }
         });
         cx.spawn_in(window, async move |wizard, cx| {
@@ -857,7 +900,8 @@ impl Wizard {
                             wizard.scroll.set_offset(point(px(0.), px(0.)));
                             wizard.scan_cards(0, window, cx);
                         }
-                        Ok(Prepared::Files(result)) => {
+                        Ok(Prepared::Files(result, batch)) => {
+                            wizard.finish_dashboard(batch, cx);
                             wizard.password = Self::password_input(window, cx);
                             wizard.result = Some(result);
                             wizard.scroll.set_offset(point(px(0.), px(0.)));
@@ -870,6 +914,22 @@ impl Wizard {
         })
         .detach();
     }
+}
+
+fn record_write(written: &mut BTreeSet<usize>, index: usize, total: usize) -> bool {
+    index < total && written.insert(index) && written.len() == total
+}
+
+#[test]
+fn save_only_on_first_complete_set() {
+    let mut written = BTreeSet::new();
+    for i in [2, 0, 0, 2] {
+        assert!(!record_write(&mut written, i, 3));
+    }
+    assert!(record_write(&mut written, 1, 3));
+    assert!(!record_write(&mut written, 1, 3));
+    written.clear();
+    assert!(record_write(&mut written, 0, 1));
 }
 
 fn filename(path: &Path) -> String {

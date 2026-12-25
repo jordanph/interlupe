@@ -180,6 +180,98 @@ fn parse_position(input: &str, item: &Installation) -> Option<u32> {
     (seconds < 60 && frame < item.frames).then_some(frame)
 }
 impl Wizard {
+    pub(super) fn replace_setup(
+        &mut self,
+        item: Option<Installation>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy() || self.checking() {
+            return;
+        }
+        let action = if item.is_some() {
+            "Open setup"
+        } else {
+            "Start new setup"
+        };
+        let dialog = rfd::AsyncMessageDialog::new().set_parent(window)
+            .set_title("Replace the current setup in the installer?")
+            .set_description("Unsaved edits and card verification progress will be lost. Saved installations and written cards will stay as they are.")
+            .set_buttons(rfd::MessageButtons::OkCancelCustom("Cancel".into(),action.into()));
+        self.dialog_open = true;
+        cx.notify();
+        cx.spawn_in(window, async move |wizard, cx| {
+            let approved = dialog.show().await == rfd::MessageDialogResult::Custom(action.into());
+            let _ = cx.update(|window, cx| {
+                let _ = wizard.update(cx, |w, cx| {
+                    w.dialog_open = false;
+                    if approved {
+                        w.load_setup(item, window, cx);
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn load_setup(
+        &mut self,
+        item: Option<Installation>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.dashboard.generation + 1;
+        *self = Self::new(window, cx);
+        self.dashboard.generation = generation;
+        window.blur();
+        let Some(item) = item else {
+            return;
+        };
+        self.single_network = true;
+        self.connection = if item.private {
+            Connection::Private
+        } else if let Some(ssid) = item.network.strip_prefix("Wi-Fi · ") {
+            self.ssid
+                .update(cx, |input, cx| input.set_value(ssid.to_owned(), window, cx));
+            Connection::Wifi
+        } else {
+            Connection::Ethernet
+        };
+        self.install_name.update(cx, |input, cx| {
+            input.set_value(item.name.clone(), window, cx)
+        });
+        self.players.clear();
+        for (i, member) in item.players.iter().enumerate() {
+            self.add_player(window, cx);
+            let player = &self.players[i];
+            player.name.update(cx, |input, cx| {
+                input.set_value(member.name.clone(), window, cx)
+            });
+            if let Some(path) = item.setup.as_ref().and_then(|s| s.videos.get(i)) {
+                self.check_video(VideoTarget::Player(player.id), path.clone(), cx);
+            }
+        }
+        if let Some(setup) = &item.setup {
+            self.country.update(cx, |input, cx| {
+                input.set_value(setup.country.clone(), window, cx)
+            });
+            self.hidden = setup.hidden;
+            if let Some(path) = setup.local_image.as_ref().filter(|p| p.is_file()) {
+                self.local_images = true;
+                self.bases
+                    .insert(Board::Zero2w, Source::Local(path.clone()));
+            }
+            if let Some(dev) = &setup.developer {
+                self.developer = true;
+                self.verbose = dev.verbose;
+                self.persistent = dev.persistent;
+                self.public_key = dev.key.is_file().then(|| dev.key.clone());
+            }
+        }
+        self.editing = Some(item);
+    }
+
     pub(super) fn close_dashboard(&mut self, cx: &mut Context<Self>) {
         if self.dashboard.open {
             self.dashboard.generation += 1;
@@ -512,6 +604,15 @@ impl Wizard {
                                 .on_click(cx.listener(|w, _, win, cx| w.show_dashboard(win, cx))),
                         )
                         .child(div().flex_1())
+                        .child(
+                            Button::new("replay")
+                                .outline()
+                                .label("Edit or reflash…")
+                                .disabled(d.busy || seeking || self.busy() || self.checking())
+                                .on_click(cx.listener(move |w, _, window, cx| {
+                                    w.replace_setup(Some(w.dashboard.items[i].clone()), window, cx);
+                                })),
+                        )
                         .child(Button::new("manage").outline().label("Manage").on_click(
                             cx.listener(|w, _, win, cx| {
                                 let d = &mut w.dashboard;

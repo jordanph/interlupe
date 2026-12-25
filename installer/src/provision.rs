@@ -14,15 +14,55 @@ use uuid::Uuid;
 use video_sync::{clock::monotonic, media};
 
 use crate::image::{self, Base, Board, Ext4};
+use crate::installations::{Credentials, Installation, Member, Setup};
+
+pub struct DashboardRequest {
+    pub name: String,
+    pub previous: Option<Installation>,
+}
+
+fn random_key() -> Result<String> {
+    let mut bytes = [0; 32];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
+        .map_err(|_| anyhow::anyhow!("Unable to generate installation key"))?;
+    Ok(hex::encode(bytes))
+}
+
+fn dashboard_identity(
+    previous: Option<(&Installation, Credentials)>,
+    private: bool,
+) -> Result<(String, Credentials)> {
+    let (id, mut credentials) = match previous {
+        Some((item, credentials)) => (item.id.clone(), credentials),
+        None => (
+            new_suffix(),
+            Credentials {
+                key: random_key()?,
+                wifi: None,
+            },
+        ),
+    };
+    if !private {
+        credentials.wifi = None;
+    } else if credentials.wifi.is_none() {
+        credentials.wifi = Some(random_key()?);
+    }
+    Ok((id, credentials))
+}
+
+fn new_suffix() -> String {
+    Uuid::new_v4().simple().to_string()[..12].to_owned()
+}
 
 pub struct ExportRequest {
-    pub dashboard: Option<String>,
+    pub dashboard: Option<DashboardRequest>,
     pub base_images: BTreeMap<Board, image::Source>,
     pub players: Vec<Player>,
     pub network: Network,
     pub developer: Option<Developer>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Developer {
     pub key: PathBuf,
     pub verbose: bool,
@@ -223,10 +263,8 @@ pub struct Access {
 }
 
 pub struct Batch {
-    dashboard: Option<(
-        crate::installations::Installation,
-        crate::installations::Credentials,
-    )>,
+    editing: bool,
+    dashboard: Option<(Installation, Credentials)>,
     pub access: Option<Access>,
     developer: Option<(String, String)>,
     pub images: Vec<PlannedImage>,
@@ -260,6 +298,39 @@ pub fn prepare(
         "choose 1–16 players"
     );
     let offline = matches!(request.network, Network::Offline);
+    let previous = request.dashboard.as_ref().and_then(|d| d.previous.as_ref());
+    let identity = if request.dashboard.is_some() {
+        let existing = previous
+            .map(|item| item.credentials().map(|c| (item, c)))
+            .transpose()?;
+        Some(dashboard_identity(
+            existing,
+            matches!(request.network, Network::Private { .. }),
+        )?)
+    } else {
+        None
+    };
+    let setup = Setup {
+        videos: request
+            .players
+            .iter()
+            .map(|p| p.video.path.clone())
+            .collect(),
+        country: match &request.network {
+            Network::Private { country } => country.clone(),
+            Network::Wifi(w) => w.country.clone(),
+            _ => String::new(),
+        },
+        hidden: matches!(&request.network, Network::Wifi(w) if w.hidden),
+        local_image: request
+            .base_images
+            .values()
+            .find_map(|source| match source {
+                image::Source::Local(path) => Some(path.clone()),
+                _ => None,
+            }),
+        developer: request.developer.clone(),
+    };
     let developer = request
         .developer
         .map(|options| -> Result<_> {
@@ -285,14 +356,11 @@ pub fn prepare(
             request.players.len() >= 2,
             "private Wi-Fi requires multiple players"
         );
-        let mut key = [0; 32];
-        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut key)
-            .map_err(|_| anyhow::anyhow!("could not generate private Wi-Fi key"))?;
-        Some(format!(
-            "{} {}",
-            country.trim().to_ascii_uppercase(),
-            hex(&key)
-        ))
+        let key = match &identity {
+            Some((_, c)) => c.wifi.clone().context("Missing private Wi-Fi key")?,
+            None => random_key()?,
+        };
+        Some(format!("{} {key}", country.trim().to_ascii_uppercase()))
     } else {
         None
     };
@@ -368,8 +436,9 @@ pub fn prepare(
         bases.insert(board, base);
     }
 
-    let id = Uuid::new_v4().simple().to_string();
-    let suffix = &id[..12];
+    let suffix = identity
+        .as_ref()
+        .map_or_else(new_suffix, |(id, _)| id.clone());
     let peers: BTreeMap<_, _> = request
         .players
         .iter()
@@ -425,20 +494,12 @@ pub fn prepare(
             )
         }),
     });
-    let dashboard = if let Some(name) = request.dashboard {
-        use crate::installations::*;
+    let dashboard = if let (Some(d), Some((_, credentials))) = (&request.dashboard, identity) {
         ensure!(!offline, "Dashboard requires a network");
-        let mut random = [0; 32];
-        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut random)
-            .map_err(|_| anyhow::anyhow!("Unable to create management key"))?;
-        let credentials = Credentials {
-            key: hex::encode(random),
-            wifi: private
-                .as_ref()
-                .and_then(|s| s.split_whitespace().last().map(String::from)),
-        };
+        let name = &d.name;
         let install = Installation {
-            id: suffix.into(),
+            setup: Some(setup),
+            id: suffix.clone(),
             name: if name.trim().is_empty() {
                 format!("Installation {suffix}")
             } else {
@@ -466,8 +527,8 @@ pub fn prepare(
                 .collect(),
             frames,
             fps: f64::from(fps),
-            created: now(),
-            seen: 0,
+            created: previous.map_or_else(crate::installations::now, |i| i.created),
+            seen: previous.map_or(0, |i| i.seen),
         };
         Some((install, credentials))
     } else {
@@ -475,6 +536,7 @@ pub fn prepare(
     };
     Ok((
         Batch {
+            editing: previous.is_some(),
             dashboard,
             developer,
             access,
@@ -486,17 +548,26 @@ pub fn prepare(
             ext4,
             frames,
             fps,
-            suffix: suffix.into(),
+            suffix,
         },
         bases,
     ))
 }
 
 impl Batch {
-    pub fn save_dashboard(&self, progress: &impl Fn(String)) -> Result<()> {
+    pub fn installation(&self) -> Option<&Installation> {
+        self.dashboard.as_ref().map(|(install, _)| install)
+    }
+    pub fn save_dashboard(&self) -> Result<()> {
         if let Some((install, credentials)) = &self.dashboard {
-            progress("Saving installation and previews…".into());
-            install.register(credentials)?;
+            install.store(credentials, self.editing)?;
+            if self.editing {
+                for i in 0..16 {
+                    if let Some(path) = install.preview(i) {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
             for (i, p) in self.images.iter().enumerate() {
                 install.thumbnail(i, &p.video.path);
             }
@@ -604,9 +675,9 @@ pub fn export(
     request: ExportRequest,
     destination: &Path,
     progress: impl Fn(String),
-) -> Result<ExportResult> {
+) -> Result<(ExportResult, Batch)> {
     ensure!(destination.is_dir(), "choose an export folder");
-    let (batch, mut bases) = prepare(request, &progress)?;
+    let (mut batch, mut bases) = prepare(request, &progress)?;
     let suffix = &batch.suffix;
     let frames = batch.frames;
     let staging = tempfile::Builder::new()
@@ -638,17 +709,23 @@ pub fn export(
         writeln!(checksums, "{}  {}", image.sha256, image.filename)?;
     }
     checksums.sync_all()?;
-    let directory = destination.join(format!("video-sync-{suffix}"));
+    let directory = if batch.editing {
+        destination.join(format!("video-sync-{suffix}-{}", new_suffix()))
+    } else {
+        destination.join(format!("video-sync-{suffix}"))
+    };
     ensure!(!directory.exists(), "export folder already exists");
-    batch.save_dashboard(&progress)?;
     fs::rename(staging.path(), &directory).context("publish the completed images")?;
-    Ok(ExportResult {
-        access: batch.access,
-        directory,
-        frames,
-        fps: batch.fps,
-        images,
-    })
+    Ok((
+        ExportResult {
+            access: batch.access.take(),
+            directory,
+            frames,
+            fps: batch.fps,
+            images,
+        },
+        batch,
+    ))
 }
 
 #[cfg(test)]
@@ -658,6 +735,29 @@ mod tests {
         io::{self, Read, Seek, SeekFrom},
         process::Command,
     };
+
+    #[test]
+    fn replay_preserves_addresses_and_keys_across_reflashes() -> Result<()> {
+        let (id, original) = dashboard_identity(None, true)?;
+        let item: Installation = serde_json::from_value(serde_json::json!({
+            "id": id, "name":"Gallery", "network":"Private Wi-Fi", "private":true,
+            "players":[{"name":"left","video":"a.mp4","board":"Pi"}],
+            "frames":90,"fps":30,"created":123
+        }))?;
+        assert!(item.setup.is_none());
+        let (replayed, same) = dashboard_identity(Some((&item, original.clone())), true)?;
+        assert_eq!(id, replayed);
+        assert_eq!(original.wifi, same.wifi);
+        assert!(same.wifi.is_some());
+        assert_eq!(original.key, same.key);
+        let (_, wired) = dashboard_identity(Some((&item, same)), false)?;
+        assert!(wired.wifi.is_none());
+        let (_, private) = dashboard_identity(Some((&item, wired)), true)?;
+        assert_eq!(private.key, original.key);
+        assert_ne!(private.wifi, original.wifi);
+        assert_ne!(dashboard_identity(None, true)?.0, id);
+        Ok(())
+    }
 
     #[test]
     fn wpa2_configuration_uses_the_standard_derived_key() {
@@ -871,7 +971,10 @@ mod tests {
             |_| {},
         )?;
         let req = ExportRequest {
-            dashboard: Some("Gallery".into()),
+            dashboard: Some(DashboardRequest {
+                name: "Gallery".into(),
+                previous: None,
+            }),
             developer: None,
             base_images: BTreeMap::from([(Board::Zero2w, image::Source::Local(base))]),
             network: Network::Private {
@@ -958,7 +1061,7 @@ mod tests {
         let key = tempfile::NamedTempFile::new()?;
         fs::write(key.path(), KEY)?;
         let developer = private || ethernet;
-        let result = export(
+        let (result, _) = export(
             ExportRequest {
                 dashboard: None,
                 developer: developer.then(|| Developer {

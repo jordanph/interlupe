@@ -20,7 +20,17 @@ pub struct Member {
     pub board: String,
 }
 #[derive(Clone, Serialize, Deserialize)]
+pub struct Setup {
+    pub videos: Vec<PathBuf>,
+    pub country: String,
+    pub hidden: bool,
+    pub local_image: Option<PathBuf>,
+    pub developer: Option<crate::provision::Developer>,
+}
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Installation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<Setup>,
     pub id: String,
     pub name: String,
     pub network: String,
@@ -124,8 +134,22 @@ impl Installation {
         Ok(())
     }
     pub fn register(&self, c: &Credentials) -> Result<()> {
-        self.validate()?;
-        ensure!(!self.path()?.exists(), "Already saved on this Mac");
+        self.store(c, false)
+    }
+    pub fn store(&self, c: &Credentials, editing: bool) -> Result<()> {
+        let path = self.path()?;
+        let old = if editing {
+            ensure!(path.is_file(), "Installation no longer saved on this Mac");
+            let old = self.credentials()?;
+            ensure!(
+                old.key == c.key,
+                "Dashboard credentials changed. Reopen the setup."
+            );
+            Some(old)
+        } else {
+            ensure!(!path.exists(), "Already saved on this Mac");
+            None
+        };
         ensure!(
             hex::decode(&c.key)?.len() == 32
                 && self.private == c.wifi.is_some()
@@ -134,9 +158,20 @@ impl Installation {
                     .is_none_or(|s| s.len() == 64 && hex::decode(s).is_ok()),
             "Invalid credentials"
         );
+        if old.as_ref().is_some_and(|o| o.wifi == c.wifi) {
+            return self.save();
+        }
         passwords::set_generic_password(SERVICE, &self.id, &serde_json::to_vec(c)?)
             .context("Save dashboard credentials to Keychain")?;
-        self.save()
+        if let Err(error) = self.save() {
+            if let Some(old) = old {
+                passwords::set_generic_password(SERVICE, &self.id, &serde_json::to_vec(&old)?)?;
+            } else {
+                passwords::delete_generic_password(SERVICE, &self.id)?;
+            }
+            return Err(error);
+        }
+        Ok(())
     }
     pub fn credentials(&self) -> Result<Credentials> {
         self.validate()?;
@@ -160,8 +195,17 @@ impl Installation {
         }
         Ok(())
     }
+    fn portable(&self) -> Self {
+        let mut portable = self.clone();
+        portable.setup = None;
+        portable
+    }
     pub fn export(&self, path: &Path, password: &str) -> Result<()> {
-        let bytes = seal(&serde_json::to_vec(&(self, self.credentials()?))?, password)?;
+        let portable = self.portable();
+        let bytes = seal(
+            &serde_json::to_vec(&(portable, self.credentials()?))?,
+            password,
+        )?;
         fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -220,13 +264,15 @@ pub fn import(path: &Path, password: &str) -> Result<()> {
         fs::metadata(path)?.len() < 1024 * 1024,
         "Invalid transfer file"
     );
-    let (item, c) = open(&mut fs::read(path)?, password)?;
+    let (mut item, c) = open(&mut fs::read(path)?, password)?;
+    item.setup = None;
     item.register(&c)
 }
 #[test]
 fn encrypted_transfer() {
     let pass = "correct horse battery";
     let item = Installation {
+        setup: None,
         id: "abcd12345678".into(),
         name: "Gallery".into(),
         network: "Ethernet".into(),
@@ -253,4 +299,30 @@ fn encrypted_transfer() {
     assert!(open(&mut bytes.clone(), "wrong password").is_err());
     bytes[29] ^= 1;
     assert!(open(&mut bytes, pass).is_err());
+}
+
+#[test]
+fn local_setup_round_trip_and_transfer_privacy() -> Result<()> {
+    let item: Installation = serde_json::from_value(serde_json::json!({
+        "id":"abcd12345678", "name":"Gallery", "network":"Wi-Fi · Hall", "private":false,
+        "players":[{"name":"left","video":"a.mp4","board":"Pi"}],
+        "frames":90,"fps":30,"created":123,
+        "setup":{"videos":["/local/a.mp4"],"country":"AU","hidden":true,
+            "local_image":"/local/base.img",
+            "developer":{"key":"/local/key.pub","verbose":true,"persistent":false}}
+    }))?;
+    let restored: Installation = serde_json::from_slice(&serde_json::to_vec(&item)?)?;
+    let setup = restored.setup.as_ref().unwrap();
+    assert_eq!(setup.videos[0], Path::new("/local/a.mp4"));
+    assert_eq!(setup.country, "AU");
+    assert!(setup.hidden);
+    assert!(setup.developer.as_ref().unwrap().verbose);
+    let transfer = serde_json::to_string(&restored.portable())?;
+    assert!(!transfer.contains("/local/"));
+    assert!(
+        serde_json::from_str::<Installation>(&transfer)?
+            .setup
+            .is_none()
+    );
+    Ok(())
 }

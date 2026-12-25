@@ -76,8 +76,21 @@ Use a base image labelled `vs-dashboard-v2`. For one player, select
 **Connect this player to Wi-Fi or Ethernet for Dashboard** on Players.
 Leaving that option and Developer Mode off preserves offline setup.
 On Review, keep **Save to Dashboard on this Mac** selected and give the
-installation a name. Each new batch gets a new identity. Preparing a card
-set saves its entry even if you leave before writing the first card.
+installation a name. The installer saves or updates the dashboard only after
+every player’s card verifies and ejects, or after it publishes the complete
+image folder. If saving fails, use **Retry Dashboard save** without rewriting.
+
+Open an installation and choose **Edit or reflash…** to reload its setup.
+This keeps the installation ID, management key and existing private Wi-Fi key.
+For a replacement, keep the same settings and select the affected player on
+Write. You can stop after that card verifies. Partial writes leave Dashboard
+unchanged. Rewrite the whole set for changes to membership, network or timing.
+Repeat exports use a new folder. Use **New setup…** for an independent installation.
+
+Video, local image and SSH public key paths stay on this Mac. Videos are
+checked again. Reselect moved files, and enter the router Wi-Fi password
+again. Older dashboards and imported access files have no local setup paths.
+Check their network settings and choose the matching videos before writing.
 
 Open **Dashboard** at the bottom left. Open an installation to see the
 players, their assigned files and the current leader. Select **Details**

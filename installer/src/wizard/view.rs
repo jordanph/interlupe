@@ -267,7 +267,16 @@ impl Wizard {
                 };
                 (filename(path), Some(details))
             }
-            None => ("No video selected".into(), None),
+            None => (
+                self.editing
+                    .as_ref()
+                    .and_then(|item| item.players.get(index))
+                    .map_or_else(
+                        || "No video selected".into(),
+                        |p| format!("Choose {} or a replacement", p.video),
+                    ),
+                None,
+            ),
         };
         div().id(("player", id)).child(
             card(cx)
@@ -719,6 +728,12 @@ impl Wizard {
         };
         column()
             .gap_3()
+            .when(self.editing.is_some() && self.save_install && !self.offline(), |v| v.child(card(cx)
+                .child(label("Update this installation"))
+                .child(muted(cx).child("For a replacement, keep the same settings and select just that player on Write. Changes to players, network or timing require rewriting the whole set. Dashboard updates after all cards verify or images export."))))
+            .when(self.editing.is_some() && (!self.save_install || self.offline()), |v| v.child(card(cx)
+                .child(label("Separate setup"))
+                .child(muted(cx).child("These cards will not join the saved installation. Keep networking and Save to Dashboard enabled to reflash a replacement."))))
             .when(!self.offline(),|v|v.child(card(cx).child(Checkbox::new("save-install").label("Save to Dashboard on this Mac").checked(self.save_install).on_click(cx.listener(|w,on,_,cx|{w.save_install = *on;cx.notify();})))
  .when(self.save_install,|v|v.child(field("Installation name",&self.install_name)).child(muted(cx).child("Leave blank for an automatic name. Enables local health and playback controls. Keep cards and exported images private.")))))
  .child(
@@ -857,6 +872,17 @@ impl Wizard {
                             .min_w_0()
                             .children(self.progress.clone().filter(|_| self.writing.is_none())),
                     )
+                    .when_some(self.retry_save.clone(), |v, batch| {
+                        v.child(
+                            Button::new("retry-save")
+                                .primary()
+                                .label("Retry Dashboard save")
+                                .disabled(self.busy())
+                                .on_click(cx.listener(move |w, _, _, cx| {
+                                    w.finish_dashboard(batch.clone(), cx)
+                                })),
+                        )
+                    })
                     .when(self.result.is_none() && self.step != Step::Write, |view| {
                         view.child(
                             Button::new("continue")
@@ -966,6 +992,26 @@ impl Render for Wizard {
                                                 view.child(muted(cx).child(self.step.description()))
                                             }),
                                     )
+                                    .when_some(self.editing.as_ref(), |v, item| {
+                                        v.child(
+                                            row()
+                                                .child(
+                                                    label(format!("Setup · {}", item.name))
+                                                        .flex_1(),
+                                                )
+                                                .child(
+                                                    Button::new("new-setup")
+                                                        .outline()
+                                                        .label("New setup…")
+                                                        .disabled(self.busy() || self.checking())
+                                                        .on_click(cx.listener(
+                                                            |w, _, window, cx| {
+                                                                w.replace_setup(None, window, cx)
+                                                            },
+                                                        )),
+                                                ),
+                                        )
+                                    })
                                     .child(body)
                                     .when_some(self.access(), |view, access| {
                                         view.child(self.access_view(access, cx))
