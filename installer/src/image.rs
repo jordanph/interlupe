@@ -14,7 +14,9 @@ const SECTOR: u64 = 512;
 const DATA_ENTRY: usize = 446 + 2 * 16;
 const MIB: u64 = 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(
+    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub enum Board {
     Zero2w,
 }
@@ -41,7 +43,7 @@ impl Board {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Source {
     Local(PathBuf),
     Downloaded { path: PathBuf, sha256: String },

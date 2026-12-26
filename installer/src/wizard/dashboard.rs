@@ -222,6 +222,7 @@ impl Wizard {
         cx: &mut Context<Self>,
     ) {
         let generation = self.dashboard.generation + 1;
+        self.clear_resume();
         *self = Self::new(window, cx);
         self.dashboard.generation = generation;
         window.blur();

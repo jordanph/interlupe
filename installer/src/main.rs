@@ -53,7 +53,7 @@ fn main() {
                 ..Default::default()
             },
             |window, cx| {
-                let wizard = cx.new(|cx| wizard::Wizard::new(window, cx));
+                let wizard = cx.new(|cx| wizard::Wizard::startup(window, cx));
                 let weak = wizard.downgrade();
                 window.on_window_should_close(cx, move |_, cx| {
                     weak.upgrade().is_none_or(|wizard| !wizard.read(cx).busy())

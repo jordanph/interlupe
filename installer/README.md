@@ -58,7 +58,9 @@ This mode saves no complete `.img` files. Allow temporary space on the Mac for o
 
 Administrator approval and Full Disk Access are separate. If macOS denies direct card access, the installer offers **Open Settings** and reveals the running app in Finder. In **System Settings → Privacy & Security → Full Disk Access**, enable **Video Sync Installer**. Use **+** to add the app if needed. This permission covers files across the Mac. You can revoke it after writing, or choose **Save image files** instead.
 
-If macOS asks you to reopen the app, start a new set and rewrite any previously completed networked cards so they share the same addresses. Otherwise select **Refresh**, recheck the card, and confirm the write again. The installer never resumes a write automatically. If the problem persists, include the full error from the bottom of the window when reporting it. The message identifies the disk, the failed operation and the system error when available.
+When access is denied, the installer saves the prepared set in an encrypted file with its key in macOS Keychain. Check the prompt for confirmation before quitting. Reopening returns you to **Write** with the same player selected, network credentials intact and verified cards marked complete. Keep the original videos and base image available. The installer rescans removable disks. Check the destination and confirm the write again. If you stayed in the app, select **Refresh** first.
+
+The installer clears the restart copy after a successful write or when you leave or replace the set. The installer never resumes a write automatically. If the problem persists, include the full error from the bottom of the window when reporting it. The message identifies the disk, the failed operation and the system error when available.
 
 ### Save image files
 

@@ -120,6 +120,7 @@ pub struct Player {
     pub video: Clip,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Wifi {
     pub country: String,
     pub ssid: String,
@@ -127,9 +128,9 @@ pub struct Wifi {
     pub hidden: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Clip {
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     sha256: String,
     pub fps: FrameRate,
     pub frames: u32,
@@ -257,11 +258,13 @@ pub fn valid_name(name: &str) -> bool {
         && !name.ends_with('-')
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Access {
     pub hosts: Vec<String>,
     pub private_wifi: Option<(String, String)>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Batch {
     editing: bool,
     dashboard: Option<(Installation, Credentials)>,
@@ -273,11 +276,11 @@ pub struct Batch {
     wifi: Option<String>,
     private: Option<String>,
     ethernet: bool,
-    ext4: Ext4,
     fps: FrameRate,
     frames: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PlannedImage {
     pub name: String,
     pub board: Board,
@@ -285,8 +288,8 @@ pub struct PlannedImage {
     pub filename: String,
     pub bytes: u64,
     rank: usize,
-    base: image::Source,
-    video: Clip,
+    pub(crate) base: image::Source,
+    pub(crate) video: Clip,
 }
 
 pub fn prepare(
@@ -398,7 +401,7 @@ pub fn prepare(
             first_player.name
         );
     }
-    let ext4 = Ext4::find()?;
+    Ext4::find()?;
     let boards: BTreeSet<_> = request.players.iter().map(|player| player.board).collect();
     let mut bases = BTreeMap::new();
     for board in boards {
@@ -545,7 +548,6 @@ pub fn prepare(
             private,
             wifi,
             ethernet,
-            ext4,
             frames,
             fps,
             suffix,
@@ -638,8 +640,7 @@ impl Batch {
                 .write_all(config.as_bytes())?;
         }
         let video_size = fs::metadata(content.join("media/loop.mp4"))?.len();
-        let data = self
-            .ext4
+        let data = Ext4::find()?
             .format(&content, video_size, workspace.path())
             .with_context(|| format!("build the data partition for {}", player.name))?;
         Ok(data.into_file())

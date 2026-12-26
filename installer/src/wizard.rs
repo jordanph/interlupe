@@ -1,5 +1,6 @@
 mod dashboard;
 mod monitor;
+mod resume;
 mod view;
 mod wifi_test;
 
@@ -89,7 +90,7 @@ enum ClipCheck {
     Failed(String),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Connection {
     Private,
     Wifi,
@@ -442,6 +443,7 @@ impl Wizard {
     }
 
     fn enter_step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_resume();
         self.step = step;
         self.furthest = self.furthest.max(step);
         self.error = None;
@@ -624,16 +626,27 @@ impl Wizard {
         if !error.is::<flash::DiskAccessDenied>() {
             return;
         }
+        let status = match self.save_resume(cx) {
+            Ok(()) => {
+                "Your setup is saved. Reopen the installer to continue and confirm the card again."
+                    .to_string()
+            }
+            Err(e) => {
+                format!("Could not save setup for restart ({e:#}). Quitting will lose this setup.")
+            }
+        };
         let choice = window.prompt(
             gpui::PromptLevel::Warning,
             "macOS denied access to the disk",
-            Some(concat!(
-                "Administrator approval and Full Disk Access are separate. ",
-                "In Privacy & Security → Full Disk Access, enable Video Sync Installer. ",
-                "If it’s missing, use + to add the app shown in Finder. ",
-                "This grants broad access to files on your Mac.\n\n",
-                "Reopen the installer if macOS asks. Refresh and confirm the card again to retry. ",
-                "You can also save image files without this permission."
+            Some(&format!(
+                "{status}\n\n{}",
+                concat!(
+                    "Administrator approval and Full Disk Access are separate. ",
+                    "In Privacy & Security → Full Disk Access, enable Video Sync Installer. ",
+                    "If it’s missing, use + to add the app shown in Finder. ",
+                    "This grants broad access to files on your Mac.\n\n",
+                    "You can also save image files without this permission."
+                )
             )),
             &["Cancel", "Open Settings"],
             cx,
@@ -751,6 +764,7 @@ impl Wizard {
                     wizard.percent = None;
                     match result {
                         Ok(()) => {
+                            wizard.clear_resume();
                             if record_write(&mut wizard.confirmed_writes, index, batch.images.len())
                             {
                                 wizard.finish_dashboard(batch, cx);

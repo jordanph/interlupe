@@ -232,7 +232,7 @@ fn wrapping_key(password: &str, salt: &[u8]) -> Result<aead::LessSafeKey> {
         aead::UnboundKey::new(&aead::AES_256_GCM, &key).unwrap(),
     ))
 }
-fn seal(data: &[u8], password: &str) -> Result<Vec<u8>> {
+pub(crate) fn seal(data: &[u8], password: &str) -> Result<Vec<u8>> {
     let mut header = [0; 28];
     SystemRandom::new()
         .fill(&mut header)
@@ -248,6 +248,9 @@ fn seal(data: &[u8], password: &str) -> Result<Vec<u8>> {
     Ok([header.as_slice(), &body].concat())
 }
 fn open(bytes: &mut [u8], password: &str) -> Result<(Installation, Credentials)> {
+    Ok(serde_json::from_slice(unseal(bytes, password)?)?)
+}
+pub(crate) fn unseal<'a>(bytes: &'a mut [u8], password: &str) -> Result<&'a [u8]> {
     ensure!(bytes.len() > 44, "Invalid transfer file");
     let (header, body) = bytes.split_at_mut(28);
     let plain = wrapping_key(password, &header[..16])?
@@ -257,7 +260,7 @@ fn open(bytes: &mut [u8], password: &str) -> Result<(Installation, Credentials)>
             body,
         )
         .map_err(|_| anyhow::anyhow!("Incorrect password or damaged transfer file"))?;
-    Ok(serde_json::from_slice(plain)?)
+    Ok(plain)
 }
 pub fn import(path: &Path, password: &str) -> Result<()> {
     ensure!(
