@@ -13,6 +13,12 @@ use gpui_component::{
 use std::time::{Duration, Instant};
 use video_sync::dashboard::{Command, Status, query};
 
+#[derive(Clone, Copy, PartialEq)]
+enum Transfer {
+    Import,
+    Export,
+}
+
 pub(super) struct Panel {
     pub open: bool,
     generation: u64,
@@ -25,7 +31,8 @@ pub(super) struct Panel {
     rename: Entity<InputState>,
     seek: Entity<InputState>,
     manage: bool,
-    transfer: bool,
+    transfer: Option<Transfer>,
+    transferring: bool,
     busy: bool,
     // Background seeks continue if the user leaves and reopens an installation.
     seeking: std::collections::BTreeSet<String>,
@@ -148,7 +155,8 @@ impl Panel {
             }),
             seek: cx.new(|cx| InputState::new(window, cx).placeholder("mm:ss")),
             manage: false,
-            transfer: false,
+            transfer: None,
+            transferring: false,
             busy: false,
             seeking: Default::default(),
         }
@@ -273,10 +281,13 @@ impl Wizard {
         self.editing = Some(item);
     }
 
-    pub(super) fn close_dashboard(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_dashboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dashboard.open {
             self.dashboard.generation += 1;
             self.dashboard.open = false;
+            self.dashboard
+                .password
+                .update(cx, |p, cx| p.set_value("", window, cx));
             cx.notify();
         }
     }
@@ -286,7 +297,8 @@ impl Wizard {
         d.open = true;
         d.selected = None;
         d.manage = false;
-        d.transfer = false;
+        d.transfer = None;
+        d.transferring = false;
         d.message.clear();
         d.samples.clear();
         d.busy = false;
@@ -518,37 +530,100 @@ impl Wizard {
         })
         .detach();
     }
-    fn transfer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn transfer_button(&self, action: Transfer, cx: &Context<Self>) -> Button {
+        let (id, title) = match action {
+            Transfer::Import => ("import", "Import…"),
+            Transfer::Export
+                if self.dashboard.selected.is_none() && self.dashboard.items.len() > 1 =>
+            {
+                ("export", "Export all…")
+            }
+            Transfer::Export => ("export", "Export…"),
+        };
+        Button::new(id)
+            .outline()
+            .label(title)
+            .on_click(cx.listener(move |w, _, _, cx| {
+                let d = &mut w.dashboard;
+                d.manage = false;
+                d.message.clear();
+                d.transfer = Some(action);
+                cx.notify();
+            }))
+    }
+
+    fn transfer(&mut self, action: Transfer, window: &mut Window, cx: &mut Context<Self>) {
         let d = &mut self.dashboard;
-        let item = d.selected.map(|i| d.items[i].clone());
+        if d.transferring {
+            return;
+        }
+        let password = d.password.read(cx).value().to_string();
+        if password.chars().count() < 12 {
+            d.message = "Use a transfer password of at least 12 characters.".into();
+            cx.notify();
+            return;
+        }
+        let items = match (action, d.selected) {
+            (Transfer::Export, Some(i)) => vec![d.items[i].clone()],
+            (Transfer::Export, None) => d.items.clone(),
+            _ => vec![],
+        };
         let dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .add_filter("Video Sync installation", &["vsync"]);
-        let password = d.password.read(cx).value().to_string();
         let generation = d.generation;
+        d.transferring = true;
+        d.message.clear();
+        cx.notify();
         cx.spawn_in(window, async move |wizard, cx| {
-            let file = if item.is_some() {
-                dialog.set_file_name("Installation.vsync").save_file().await
-            } else {
-                dialog.pick_file().await
+            let file = match action {
+                Transfer::Export => {
+                    let name = if items.len() == 1 {
+                        format!("Installation-{}.vsync", items[0].id)
+                    } else {
+                        "Installations.vsync".into()
+                    };
+                    dialog.set_file_name(name).save_file().await
+                }
+                Transfer::Import => dialog.pick_file().await,
             };
-            let Some(file) = file else { return };
-            let result = cx
-                .background_spawn(async move {
-                    match item {
-                        Some(s) => s.export(file.path(), &password),
-                        None => installations::import(file.path(), &password),
-                    }
-                })
-                .await;
+            let result = if let Some(file) = file {
+                Some(
+                    cx.background_spawn(async move {
+                        match action {
+                            Transfer::Export => {
+                                installations::export(&items, file.path(), &password)
+                            }
+                            Transfer::Import => installations::import(file.path(), &password),
+                        }
+                    })
+                    .await,
+                )
+            } else {
+                None
+            };
             let _ = cx.update(|window, cx| {
                 let _ = wizard.update(cx, |w, cx| {
                     if w.dashboard.generation != generation {
                         return;
                     }
+                    w.dashboard.transferring = false;
                     match result {
-                        Ok(()) => w.show_dashboard(window, cx),
-                        Err(e) => w.dashboard.message = format!("{e:#}"),
+                        Some(Ok(message)) => {
+                            if action == Transfer::Import {
+                                w.show_dashboard(window, cx);
+                            } else {
+                                w.dashboard.transfer = None;
+                                w.dashboard
+                                    .password
+                                    .update(cx, |p, cx| p.set_value("", window, cx));
+                            }
+                            if w.dashboard.message.is_empty() {
+                                w.dashboard.message = message;
+                            }
+                        }
+                        Some(Err(e)) => w.dashboard.message = format!("{e:#}"),
+                        None => {}
                     }
                     cx.notify();
                 });
@@ -587,6 +662,9 @@ impl Wizard {
             .when(!d.message.is_empty(), |v| {
                 v.child(card(cx).child(d.message.clone()))
             });
+        if let Some(action) = d.transfer {
+            return page.child(self.transfer_form(action, cx));
+        }
         if let Some(i) = d.selected {
             let item = &d.items[i];
             let total = item.players.len();
@@ -598,6 +676,7 @@ impl Wizard {
             page = page
                 .child(
                     row()
+                        .flex_wrap()
                         .child(
                             Button::new("back")
                                 .ghost()
@@ -614,12 +693,11 @@ impl Wizard {
                                     w.replace_setup(Some(w.dashboard.items[i].clone()), window, cx);
                                 })),
                         )
+                        .child(self.transfer_button(Transfer::Export, cx))
                         .child(Button::new("manage").outline().label("Manage").on_click(
-                            cx.listener(|w, _, win, cx| {
+                            cx.listener(|w, _, _, cx| {
                                 let d = &mut w.dashboard;
                                 d.manage = !d.manage;
-                                d.transfer = false;
-                                d.password.update(cx, |p, cx| p.set_value("", win, cx));
                                 cx.notify()
                             }),
                         )),
@@ -658,29 +736,13 @@ impl Wizard {
                                         ),
                                     ),
                             )
-                            .child(
-                                row()
-                                    .flex_wrap()
-                                    .child(
-                                        Button::new("export")
-                                            .outline()
-                                            .label("Export access…")
-                                            .on_click(cx.listener(|w, _, _, cx| {
-                                                w.dashboard.transfer = true;
-                                                cx.notify()
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("forget").ghost().label("Forget…").on_click(
-                                            cx.listener(move |w, _, win, cx| w.forget(i, win, cx)),
-                                        ),
-                                    ),
-                            ),
+                            .child(row().flex_wrap().child(
+                                Button::new("forget").ghost().label("Forget…").on_click(
+                                    cx.listener(move |w, _, win, cx| w.forget(i, win, cx)),
+                                ),
+                            )),
                     )
                 });
-            if d.transfer {
-                page = page.child(self.transfer_form(cx));
-            }
             if let Some(s) = active {
                 let frame = s.position.frame.rem_euclid(item.frames as i64);
                 let paused = s.position.paused;
@@ -809,13 +871,6 @@ impl Wizard {
             )
             .children((0..total).map(|j| self.health_card(i, j, cx)))
         } else {
-            let add = Button::new("import")
-                .outline()
-                .label("+ Add existing")
-                .on_click(cx.listener(|w, _, _, cx| {
-                    w.dashboard.transfer = !w.dashboard.transfer;
-                    cx.notify()
-                }));
             let empty =
                 "Choose Save to Dashboard on Review, or import an access file from another Mac.";
             let legacy = row()
@@ -824,12 +879,15 @@ impl Wizard {
                 .child(muted(cx).child("For older players with Developer Mode enabled."));
             page.child(
                 row()
+                    .flex_wrap()
                     .child(header("Installations".into()))
                     .child(div().flex_1())
-                    .child(add),
+                    .when(!d.items.is_empty(), |v| {
+                        v.child(self.transfer_button(Transfer::Export, cx))
+                    })
+                    .child(self.transfer_button(Transfer::Import, cx)),
             )
             .child(muted(cx).child("Saved on this Mac"))
-            .when(d.transfer, |v| v.child(self.transfer_form(cx)))
             .when(d.items.is_empty(), |v| {
                 v.child(
                     card(cx)
@@ -1012,7 +1070,6 @@ impl Wizard {
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 let d = &mut w.dashboard;
                                 d.selected = Some(i);
-                                d.transfer = false;
                                 d.message.clear();
                                 d.expanded = None;
                                 let name = d.items[i].name.clone();
@@ -1026,23 +1083,61 @@ impl Wizard {
                 v.child(muted(cx).child("Joining may disconnect this Mac from its current Wi-Fi."))
             })
     }
-    fn transfer_form(&self, cx: &Context<Self>) -> Div {
+    fn transfer_form(&self, action: Transfer, cx: &Context<Self>) -> Div {
         let d = &self.dashboard;
+        let (title, hint, button) = match action {
+            Transfer::Export => {
+                let target = match d.selected {
+                    Some(i) => d.items[i].name.clone(),
+                    None if d.items.len() == 1 => d.items[0].name.clone(),
+                    None => format!("all {} installations", d.items.len()),
+                };
+                (
+                    format!("Export dashboard access for {target}"),
+                    "Create a password for the encrypted .vsync file. It includes player details and access keys, including private Wi-Fi keys. Videos and local setup files stay on this Mac.",
+                    "Save .vsync file…",
+                )
+            }
+            Transfer::Import => (
+                "Import dashboard access".into(),
+                "Enter the password used to export the .vsync file on the other Mac. Existing installations stay unchanged. Connect to the players’ network to see live status.",
+                "Choose .vsync file…",
+            ),
+        };
+        let warning = "Anyone with the file and password can control playback. Share the password separately.";
         card(cx)
-            .child(label("Encrypted installation access"))
-            .child(muted(cx).child(
-                "Share the password separately. Anyone with both can control this installation.",
-            ))
-            .child(Input::new(&d.password))
+            .child(label(title))
+            .child(muted(cx).child(hint))
+            .child(Input::new(&d.password).disabled(d.transferring))
+            .child(muted(cx).child(warning))
             .child(
-                Button::new("choose")
-                    .primary()
-                    .label(if d.selected.is_some() {
-                        "Save access file…"
-                    } else {
-                        "Choose access file…"
-                    })
-                    .on_click(cx.listener(|w, _, win, cx| w.transfer(win, cx))),
+                row()
+                    .child(
+                        Button::new("choose")
+                            .primary()
+                            .label(if d.transferring {
+                                "Please wait…"
+                            } else {
+                                button
+                            })
+                            .disabled(d.transferring)
+                            .on_click(
+                                cx.listener(move |w, _, win, cx| w.transfer(action, win, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("cancel-transfer")
+                            .ghost()
+                            .label("Cancel")
+                            .disabled(d.transferring)
+                            .on_click(cx.listener(|w, _, win, cx| {
+                                let d = &mut w.dashboard;
+                                d.transfer = None;
+                                d.message.clear();
+                                d.password.update(cx, |p, cx| p.set_value("", win, cx));
+                                cx.notify();
+                            })),
+                    ),
             )
     }
     fn join_button(&self, i: usize, cx: &Context<Self>) -> Button {

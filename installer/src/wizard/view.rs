@@ -135,7 +135,7 @@ impl Wizard {
                             })
                             .disabled(self.busy() || (step != self.step && step > limit))
                             .on_click(cx.listener(move |wizard, _, window, cx| {
-                                wizard.close_dashboard(cx);
+                                wizard.close_dashboard(window, cx);
                                 wizard.navigate(step, window, cx);
                             }))
                     })),

@@ -150,14 +150,7 @@ impl Installation {
             ensure!(!path.exists(), "Already saved on this Mac");
             None
         };
-        ensure!(
-            hex::decode(&c.key)?.len() == 32
-                && self.private == c.wifi.is_some()
-                && c.wifi
-                    .as_ref()
-                    .is_none_or(|s| s.len() == 64 && hex::decode(s).is_ok()),
-            "Invalid credentials"
-        );
+        self.validate_credentials(c)?;
         if old.as_ref().is_some_and(|o| o.wifi == c.wifi) {
             return self.save();
         }
@@ -200,19 +193,74 @@ impl Installation {
         portable.setup = None;
         portable
     }
-    pub fn export(&self, path: &Path, password: &str) -> Result<()> {
-        let portable = self.portable();
-        let bytes = seal(
-            &serde_json::to_vec(&(portable, self.credentials()?))?,
-            password,
-        )?;
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)?
-            .write_all(&bytes)?;
+    fn validate_credentials(&self, c: &Credentials) -> Result<()> {
+        ensure!(
+            c.key.len() == 64
+                && hex::decode(&c.key).is_ok()
+                && self.private == c.wifi.is_some()
+                && c.wifi
+                    .as_ref()
+                    .is_none_or(|s| s.len() == 64 && hex::decode(s).is_ok()),
+            "Invalid credentials"
+        );
         Ok(())
     }
+}
+
+type Record = (Installation, Credentials);
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum TransferFile {
+    // Keep single installations readable by older installers.
+    Single(Record),
+    Bundle { installations: Vec<Record> },
+}
+
+const MAX_TRANSFER: u64 = 8 * 1024 * 1024;
+
+pub fn export(items: &[Installation], path: &Path, password: &str) -> Result<String> {
+    export_with(items, path, password, Installation::credentials)?;
+    Ok(format!(
+        "Exported {}. Open Dashboard → Import on the other Mac.",
+        count(items.len())
+    ))
+}
+
+fn count(n: usize) -> String {
+    format!("{n} installation{}", if n == 1 { "" } else { "s" })
+}
+
+fn export_with(
+    items: &[Installation],
+    path: &Path,
+    password: &str,
+    credentials: impl Fn(&Installation) -> Result<Credentials>,
+) -> Result<()> {
+    ensure!(!items.is_empty(), "No installations to export");
+    let mut installations = Vec::new();
+    for item in items {
+        item.validate()?;
+        let c = credentials(item).with_context(|| format!("Cannot export {}", item.name))?;
+        item.validate_credentials(&c)?;
+        installations.push((item.portable(), c));
+    }
+    let file = if installations.len() == 1 {
+        TransferFile::Single(installations.pop().unwrap())
+    } else {
+        TransferFile::Bundle { installations }
+    };
+    let bytes = seal(&serde_json::to_vec(&file)?, password)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_TRANSFER,
+        "Transfer too large. Export individually."
+    );
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(path.parent().context("Missing destination folder")?)?;
+    tmp.write_all(&bytes)?;
+    tmp.persist_noclobber(path)
+        .context("Cannot save access file. Choose a new filename.")?;
+    Ok(())
 }
 
 fn wrapping_key(password: &str, salt: &[u8]) -> Result<aead::LessSafeKey> {
@@ -247,9 +295,6 @@ pub(crate) fn seal(data: &[u8], password: &str) -> Result<Vec<u8>> {
         .map_err(|_| anyhow::anyhow!("Encryption failed"))?;
     Ok([header.as_slice(), &body].concat())
 }
-fn open(bytes: &mut [u8], password: &str) -> Result<(Installation, Credentials)> {
-    Ok(serde_json::from_slice(unseal(bytes, password)?)?)
-}
 pub(crate) fn unseal<'a>(bytes: &'a mut [u8], password: &str) -> Result<&'a [u8]> {
     ensure!(bytes.len() > 44, "Invalid transfer file");
     let (header, body) = bytes.split_at_mut(28);
@@ -262,15 +307,77 @@ pub(crate) fn unseal<'a>(bytes: &'a mut [u8], password: &str) -> Result<&'a [u8]
         .map_err(|_| anyhow::anyhow!("Incorrect password or damaged transfer file"))?;
     Ok(plain)
 }
-pub fn import(path: &Path, password: &str) -> Result<()> {
-    ensure!(
-        fs::metadata(path)?.len() < 1024 * 1024,
-        "Invalid transfer file"
-    );
-    let (mut item, c) = open(&mut fs::read(path)?, password)?;
-    item.setup = None;
-    item.register(&c)
+pub fn import(path: &Path, password: &str) -> Result<String> {
+    import_with(path, password, |item, c| {
+        if item.path()?.try_exists()? {
+            return Ok(false);
+        }
+        item.register(c)?;
+        Ok(true)
+    })
 }
+
+fn import_with(
+    path: &Path,
+    password: &str,
+    mut register: impl FnMut(&Installation, &Credentials) -> Result<bool>,
+) -> Result<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_TRANSFER + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_TRANSFER,
+        "Transfer file is too large"
+    );
+    let file: TransferFile = serde_json::from_slice(unseal(&mut bytes, password)?)
+        .context("Invalid dashboard access file")?;
+    let mut records = match file {
+        TransferFile::Single(record) => vec![record],
+        TransferFile::Bundle { installations } => installations,
+    };
+    ensure!(!records.is_empty(), "No installations in this file");
+    // Check the entire file before making any changes to Keychain.
+    let mut ids = std::collections::HashSet::new();
+    for (item, c) in &mut records {
+        item.setup = None;
+        item.seen = 0;
+        item.validate()?;
+        item.validate_credentials(c)?;
+        ensure!(
+            ids.insert(item.id.to_ascii_lowercase()),
+            "Repeated installation in file"
+        );
+    }
+    let mut added = 0;
+    let mut skipped = 0;
+    for (item, c) in records {
+        match register(&item, &c) {
+            Ok(true) => added += 1,
+            Ok(false) => skipped += 1,
+            Err(e) if added > 0 => {
+                // Refresh the list so successfully imported dashboards are immediately usable.
+                return Ok(format!(
+                    "Imported {}. Could not save {}. Import again to continue. {e:#}",
+                    count(added),
+                    item.name
+                ));
+            }
+            Err(e) => anyhow::bail!(
+                "Imported {}. Could not save {}. Retry to continue. {e:#}",
+                count(added),
+                item.name
+            ),
+        }
+    }
+    let mut message = format!("Imported {}.", count(added));
+    if skipped > 0 {
+        message.push_str(&format!(" Skipped {skipped} already saved on this Mac."));
+    }
+    Ok(message)
+}
+
 #[test]
 fn encrypted_transfer() {
     let pass = "correct horse battery";
@@ -295,13 +402,14 @@ fn encrypted_transfer() {
         wifi: None,
     };
     let mut bytes = seal(&serde_json::to_vec(&(&item, &credentials)).unwrap(), pass).unwrap();
-    let (restored, key) = open(&mut bytes.clone(), pass).unwrap();
+    let (restored, key): Record =
+        serde_json::from_slice(unseal(&mut bytes.clone(), pass).unwrap()).unwrap();
     assert_eq!(key.key, credentials.key);
     assert_eq!(restored.address(0), "left-abcd12345678.local:9402");
     assert!(!bytes.windows(6).any(|w| w == b"secret"));
-    assert!(open(&mut bytes.clone(), "wrong password").is_err());
+    assert!(unseal(&mut bytes.clone(), "wrong password").is_err());
     bytes[29] ^= 1;
-    assert!(open(&mut bytes, pass).is_err());
+    assert!(unseal(&mut bytes, pass).is_err());
 }
 
 #[test]
@@ -328,4 +436,128 @@ fn local_setup_round_trip_and_transfer_privacy() -> Result<()> {
             .is_none()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+
+    const PASSWORD: &str = "transfer test password";
+
+    fn example(private: bool) -> Record {
+        let item = Installation {
+            id: if private {
+                "123456789abc"
+            } else {
+                "abcdef123456"
+            }
+            .into(),
+            name: if private { "Hall" } else { "Gallery" }.into(),
+            network: if private { "Private Wi-Fi" } else { "Ethernet" }.into(),
+            private,
+            players: vec![Member {
+                name: "left".into(),
+                video: "loop.mp4".into(),
+                board: "Pi".into(),
+            }],
+            frames: 900,
+            fps: 30.,
+            created: 123,
+            seen: 456,
+            setup: Some(Setup {
+                videos: vec!["/local/loop.mp4".into()],
+                country: "AU".into(),
+                hidden: false,
+                local_image: None,
+                developer: None,
+            }),
+        };
+        (
+            item,
+            Credentials {
+                key: if private { "ab" } else { "cd" }.repeat(32),
+                wifi: private.then(|| "ef".repeat(32)),
+            },
+        )
+    }
+
+    #[test]
+    fn transfer_between_profiles_and_retry() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("both.vsync");
+        let (hall, a) = example(true);
+        let (gallery, b) = example(false);
+        let source = [hall.clone(), gallery.clone()];
+        export_with(&source, &path, PASSWORD, |i| {
+            Ok(if i.private { a.clone() } else { b.clone() })
+        })?;
+        let mut destination = std::collections::HashMap::new();
+        let mut fail = true;
+        let mut register = |item: &Installation, c: &Credentials| {
+            if !item.private && fail {
+                fail = false;
+                anyhow::bail!("Keychain unavailable");
+            }
+            assert!(item.setup.is_none());
+            assert_eq!(item.seen, 0);
+            if destination.contains_key(&item.id) {
+                return Ok(false);
+            }
+            destination.insert(item.id.clone(), (item.clone(), c.clone()));
+            Ok(true)
+        };
+        assert!(import_with(&path, PASSWORD, &mut register)?.contains("Could not save Gallery"));
+        assert!(import_with(&path, PASSWORD, &mut register)?.contains("Skipped 1"));
+        assert!(import_with(&path, PASSWORD, &mut register)?.contains("Skipped 2"));
+        assert_eq!(destination.len(), 2);
+        assert_eq!(destination[&hall.id].1.wifi, a.wifi);
+        assert_eq!(destination[&hall.id].1.key, a.key);
+        assert_eq!(destination[&gallery.id].1.key, b.key);
+        for item in source {
+            assert_eq!(destination[&item.id].0.address(0), item.address(0));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn single_file_compatibility_and_no_overwrite() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("one.vsync");
+        let (item, c) = example(true);
+        let save = |password| {
+            export_with(std::slice::from_ref(&item), &path, password, |_| {
+                Ok(c.clone())
+            })
+        };
+        assert!(save("short").is_err());
+        assert!(!path.exists());
+        save(PASSWORD)?;
+        let bytes = fs::read(&path)?;
+        assert!(save(PASSWORD).is_err());
+        assert_eq!(fs::read(&path)?, bytes);
+        let (legacy, _): Record = serde_json::from_slice(unseal(&mut bytes.clone(), PASSWORD)?)?;
+        assert!(legacy.setup.is_none());
+        fs::write(&path, seal(&serde_json::to_vec(&(item, c))?, PASSWORD)?)?;
+        import_with(&path, PASSWORD, |i, _| {
+            assert!(i.setup.is_none());
+            Ok(true)
+        })?;
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_bundle_before_registration() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("bad.vsync");
+        let mut invalid = example(true);
+        invalid.1.wifi = None;
+        for second in [invalid, example(false)] {
+            let file = TransferFile::Bundle {
+                installations: vec![example(false), second],
+            };
+            fs::write(&path, seal(&serde_json::to_vec(&file)?, PASSWORD)?)?;
+            assert!(import_with(&path, PASSWORD, |_, _| panic!("unexpected write")).is_err());
+        }
+        Ok(())
+    }
 }

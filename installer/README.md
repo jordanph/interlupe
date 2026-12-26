@@ -135,12 +135,27 @@ Use **Play all** once the group is ready. During ordinary playback closing
 the app leaves the players running.
 Powering off the entire set resets playback to its normal startup state.
 
-Use **Manage** to rename the installation locally, export access or forget
-it. To transfer access, save an encrypted `.vsync` file with a password of
-at least 12 characters. Choose **Add existing** on the second Mac and enter
-the same password. This transfers credentials and metadata, excluding video
-and thumbnail files. Keep a backup before forgetting an installation.
-Forgetting removes local credentials and previews. It does not revoke copies.
+### Transfer dashboards to another Mac
+
+1. In **Dashboard**, choose **Export all…** to copy every saved installation.
+   To copy one, open it and choose **Export…**. When only one is saved,
+   **Export…** also appears on the list.
+2. Create a transfer password of at least 12 characters and save the encrypted
+   `.vsync` file. Move it to the second Mac and share the password separately.
+3. On the second Mac, open **Dashboard → Import…**, enter the password and
+   choose the file. Connect to the players’ network to see live status.
+   No SD cards need rewriting. Both Macs retain access.
+
+Anyone with the file and password can control playback. The file includes
+installation and player details, dashboard keys and any private Wi-Fi keys.
+Videos, thumbnails and local setup paths stay on the original Mac.
+Import skips IDs already saved on the receiving Mac. You can retry a partial
+import safely. Older single-installation files still work. Use the updated
+installer on the receiving Mac for multi-installation files.
+
+Use **Manage** to rename or forget an installation locally. Keep a backup
+before forgetting it. Forgetting removes local credentials and previews.
+It does not revoke copies.
 
 Installation records live under `~/Library/Application Support/Video Sync/Installations`.
 The management key and private Wi-Fi key are stored in Keychain. Protect
