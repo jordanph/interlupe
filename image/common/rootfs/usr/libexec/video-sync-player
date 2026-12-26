@@ -53,7 +53,7 @@ export GST_REGISTRY=/run/video-sync/gstreamer-registry.bin
 rm -f "$GST_REGISTRY"
 
 start_player() {
-    program=/usr/bin/video-sync
+    program=/usr/libexec/video-sync-launch
     if [ -s /data/developer ] && [ -s /data/authorized_keys ]; then
         program=/usr/libexec/video-sync-developer
     fi

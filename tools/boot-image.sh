@@ -16,6 +16,7 @@ docker build -t video-sync-image-builder "$project/image"
 docker run --rm --mount "type=volume,source=$volume,target=/work" \
     video-sync-image-builder chmod 1777 /work
 docker run --rm --name "$volume-$board" --user "$(id -u):$(id -g)" \
+    --env VIDEO_SYNC_IMAGE_PUBLIC_KEY --env VIDEO_SYNC_RELEASE \
     --env HOME=/work/home --env "IMAGE_JOBS=${IMAGE_JOBS:-4}" \
     --mount "type=volume,source=$volume,target=/work" \
     --mount "type=bind,source=$project,target=/project,readonly" \
@@ -28,5 +29,6 @@ docker run --rm --name "$volume-$board" --user "$(id -u):$(id -g)" \
             exit
         fi
         /project/image/build.sh /work all "$1"
-        cp --sparse=always "/work/$2/images/"{sdcard.img,boot.vfat,rootfs.ext4,data.ext4,SHA256SUMS,sdcard.img.provisioning.sha256,rootfs-files.sha256,rootfs-symlinks.txt} /export/
+        cp --sparse=always "/work/$2/images/"{ota-public.hex,ota-platform,ota-version,sdcard.img,boot.vfat,rootfs.ext4,data.ext4,SHA256SUMS,sdcard.img.provisioning.sha256,rootfs-files.sha256,rootfs-symlinks.txt} /export/
+        cp "/work/$2/target/usr/bin/video-sync" /export/video-sync
     ' bash "$board" "$output" "${2:-all}"

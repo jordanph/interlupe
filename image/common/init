@@ -1,0 +1,29 @@
+#!/bin/sh
+# Immutable first stage. Consume a trial before mounting untested code.
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+mount -t devtmpfs devtmpfs /dev || exit 1
+exec 0</dev/console 1>/dev/console 2>&1
+while [ ! -b /dev/mmcblk0p4 ]; do sleep 1; done
+slot=2
+if mount -t ext4 -o nosuid,nodev,noexec /dev/mmcblk0p4 /data; then
+    if [ -f /data/ota/active ]; then
+        read -r active < /data/ota/active
+        [ "$active" = 3 ] && slot=3
+    fi
+    if [ -f /data/ota/trial ]; then
+        read -r next < /data/ota/trial
+        if [ "$next" = "$((5-slot))" ] && [ -c /dev/watchdog ] &&
+           mv /data/ota/trial /data/ota/consumed; then
+            sync
+            if echo 1 > /dev/watchdog; then
+                slot=$next
+                echo trial > /dev/ota-trial
+            fi
+        fi
+    fi
+    umount /data || exit 1
+fi
+echo "$slot" > /dev/ota-slot
+mount -t ext4 -o ro "/dev/mmcblk0p$slot" /new || exit 1
+mount -o move /dev /new/dev || exit 1
+exec switch_root /new /sbin/init

@@ -34,6 +34,8 @@ pub(super) struct Panel {
     transfer: Option<Transfer>,
     transferring: bool,
     busy: bool,
+    updating: bool,
+    package: Option<crate::updates::Package>,
     // Background seeks continue if the user leaves and reopens an installation.
     seeking: std::collections::BTreeSet<String>,
 }
@@ -158,6 +160,8 @@ impl Panel {
             transfer: None,
             transferring: false,
             busy: false,
+            updating: false,
+            package: None,
             seeking: Default::default(),
         }
     }
@@ -379,6 +383,94 @@ impl Wizard {
         }
         cx.notify();
     }
+    fn software(
+        &mut self,
+        i: usize,
+        kind: Option<video_sync::ota::Kind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let d = &mut self.dashboard;
+        if d.updating || d.busy || d.selected != Some(i) {
+            return;
+        }
+        let item = d.items[i].clone();
+        let package = d.package.clone();
+        let local = kind.is_none() && !crate::downloads::configured();
+        let dialog = local.then(|| {
+            rfd::AsyncFileDialog::new()
+                .set_parent(window)
+                .set_title("Choose signed release.json beside sdcard.img")
+                .add_filter("Signed release", &["json"])
+        });
+        let prompt=kind.and_then(|k|package.as_ref().map(|p|{
+            let action=if k==video_sync::ota::Kind::Player{"Restart playback"}else{"Reboot players"};
+            window.prompt(gpui::PromptLevel::Warning,&format!("{action} to install {}?",p.version),Some("Playback continues during transfer. Keep the Mac connected until every player rejoins and playback is verified. Unconfirmed updates roll back."),&["Cancel","Update all"],cx)
+        }));
+        d.updating = true;
+        d.message.clear();
+        cx.notify();
+        cx.spawn_in(window, async move |wizard, cx| {
+            let mut cancelled = false;
+            let file = if let Some(dialog) = dialog {
+                let f = dialog.pick_file().await;
+                cancelled = f.is_none();
+                f.map(|f| f.path().to_owned())
+            } else {
+                None
+            };
+            if let Some(prompt) = prompt {
+                cancelled = prompt.await.ok() != Some(1);
+            }
+            let (tx, rx) = async_channel::unbounded();
+            let job = cx.background_spawn(async move {
+                let progress = move |s| {
+                    let _ = tx.try_send(s);
+                };
+                if cancelled {
+                    return Ok::<_, anyhow::Error>((package, String::new()));
+                }
+                if let Some(k) = kind {
+                    let p = package.ok_or_else(|| anyhow::anyhow!("Check for updates first"))?;
+                    crate::updates::install(&item, &p, k, progress)?;
+                    Ok((
+                        None,
+                        format!(
+                            "All players are running {} with synchronized playback.",
+                            p.version
+                        ),
+                    ))
+                } else {
+                    let p = crate::updates::prepare(file, progress)?;
+                    Ok((Some(p), String::new()))
+                }
+            });
+            while let Ok(s) = rx.recv().await {
+                let _ = cx.update(|_, cx| {
+                    wizard.update(cx, |w, cx| {
+                        w.dashboard.message = s;
+                        cx.notify()
+                    })
+                });
+            }
+            let result = job.await;
+            let _ = cx.update(|_, cx| {
+                wizard.update(cx, |w, cx| {
+                    let d = &mut w.dashboard;
+                    d.updating = false;
+                    match result {
+                        Ok((package, message)) => {
+                            d.package = package;
+                            d.message = message;
+                        }
+                        Err(e) => d.message = format!("{e:#}"),
+                    }
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+    }
     fn control(&mut self, cmd: Command, cx: &mut Context<Self>) {
         let d = &mut self.dashboard;
         let Some(i) = d.selected else { return };
@@ -389,6 +481,7 @@ impl Wizard {
         let group = matches!(cmd, Command::Play | Command::Pause | Command::Seek(_));
         if status.pending
             || d.busy
+            || d.updating
             || d.seeking.contains(&d.items[i].id)
             || (group && !d.agreed(i, &status.session, status.revision, status.position.paused))
         {
@@ -543,6 +636,7 @@ impl Wizard {
         Button::new(id)
             .outline()
             .label(title)
+            .disabled(self.dashboard.updating)
             .on_click(cx.listener(move |w, _, _, cx| {
                 let d = &mut w.dashboard;
                 d.manage = false;
@@ -672,7 +766,7 @@ impl Wizard {
             let leader = d.leader(i);
             let active = leader.map(|(_, s)| s);
             let seeking = d.seeking.contains(&item.id);
-            let disabled = seeking || d.busy || active.is_none_or(|s| s.pending);
+            let disabled = d.updating || seeking || d.busy || active.is_none_or(|s| s.pending);
             page = page
                 .child(
                     row()
@@ -681,6 +775,7 @@ impl Wizard {
                             Button::new("back")
                                 .ghost()
                                 .label("‹  Installations")
+                                .disabled(d.updating)
                                 .on_click(cx.listener(|w, _, win, cx| w.show_dashboard(win, cx))),
                         )
                         .child(div().flex_1())
@@ -688,26 +783,102 @@ impl Wizard {
                             Button::new("replay")
                                 .outline()
                                 .label("Edit or reflash…")
-                                .disabled(d.busy || seeking || self.busy() || self.checking())
+                                .disabled(
+                                    d.updating
+                                        || d.busy
+                                        || seeking
+                                        || self.busy()
+                                        || self.checking(),
+                                )
                                 .on_click(cx.listener(move |w, _, window, cx| {
                                     w.replace_setup(Some(w.dashboard.items[i].clone()), window, cx);
                                 })),
                         )
                         .child(self.transfer_button(Transfer::Export, cx))
-                        .child(Button::new("manage").outline().label("Manage").on_click(
-                            cx.listener(|w, _, _, cx| {
-                                let d = &mut w.dashboard;
-                                d.manage = !d.manage;
-                                cx.notify()
-                            }),
-                        )),
+                        .child(
+                            Button::new("manage")
+                                .outline()
+                                .label("Manage")
+                                .disabled(d.updating)
+                                .on_click(cx.listener(|w, _, _, cx| {
+                                    let d = &mut w.dashboard;
+                                    d.manage = !d.manage;
+                                    cx.notify()
+                                })),
+                        ),
                 )
                 .child(header(item.name.clone()))
                 .child(muted(cx).child(format!(
                     "{}   ·   {online} of {total} connected   ·   {:.2} fps",
                     item.network, item.fps
                 )))
-                .when(d.manage, |v| {
+                .child(
+                    card(cx).child(
+                        row()
+                            .flex_wrap()
+                            .child(label("Software"))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("updates")
+                                    .outline()
+                                    .label(if crate::downloads::configured() {
+                                        "Check for updates"
+                                    } else {
+                                        "Choose signed update…"
+                                    })
+                                    .disabled(d.updating || d.busy || seeking)
+                                    .on_click(cx.listener(move |w, _, win, cx| {
+                                        w.software(i, None, win, cx)
+                                    })),
+                            )
+                            .when_some(d.package.as_ref(), |v, p| {
+                                let player_current = (0..total)
+                                    .all(|j| d.live(i, j).is_some_and(|s| s.version == p.version));
+                                let current = player_current
+                                    && (0..total).all(|j| {
+                                        d.live(i, j).is_some_and(|s| {
+                                            s.system_version.as_ref() == Some(&p.version)
+                                        })
+                                    });
+                                v.child(muted(cx).child(if current {
+                                    format!("{} · Up to date", p.version)
+                                } else {
+                                    format!("Version {}", p.version)
+                                }))
+                                .when(!current, |v| {
+                                    v.child(
+                                        Button::new("install-player")
+                                            .outline()
+                                            .label("Update player app")
+                                            .disabled(player_current || disabled || online != total)
+                                            .on_click(cx.listener(move |w, _, win, cx| {
+                                                w.software(
+                                                    i,
+                                                    Some(video_sync::ota::Kind::Player),
+                                                    win,
+                                                    cx,
+                                                )
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("install-system")
+                                            .primary()
+                                            .label("Update system")
+                                            .disabled(disabled || online != total)
+                                            .on_click(cx.listener(move |w, _, win, cx| {
+                                                w.software(
+                                                    i,
+                                                    Some(video_sync::ota::Kind::System),
+                                                    win,
+                                                    cx,
+                                                )
+                                            })),
+                                    )
+                                })
+                            }),
+                    ),
+                )
+                .when(d.manage && !d.updating, |v| {
                     v.child(
                         card(cx)
                             .child(label(format!("Installation · {}", item.id)))
@@ -944,7 +1115,7 @@ impl Wizard {
                         } else {
                             "Playing"
                         }))
-                        .child(muted(cx).child(format!("{} dropped", s.dropped)))
+                        .child(muted(cx).child(format!("v{} · {} dropped", s.version, s.dropped)))
                     })
                     .child(
                         Button::new(("details", j))

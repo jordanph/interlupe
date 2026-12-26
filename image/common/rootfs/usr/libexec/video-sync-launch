@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+echo "$$" > /run/video-sync/player.pid
+program=/usr/bin/video-sync
+version=/etc/ota-version
+if [ -x /run/ota/player ]; then
+    program=/run/ota/player
+    version=/run/ota/version
+fi
+export VIDEO_SYNC_RUNNING_VERSION="$(cat "$version")"
+exec "$program" "$@"

@@ -1,19 +1,18 @@
 # Releasing player software
 
-Each release contains one generic Zero 2 W image. Distribute installer 0.1.1
-or newer before switching the stable channel. Earlier installers require
-additional manifest entries and cannot download the new release.
+Each release contains one generic Zero 2 W image. Distribute installer 0.2.0
+or newer before switching the stable channel. Earlier installers cannot provision four-partition cards. See [network updates](network-updates.md) for signing, activation and recovery.
 Only generic Buildroot images belong in the public
 bucket. Never upload player exports, Wi-Fi configuration, SSH keys or videos.
 
 ## Local packaging
 
-From the repo root, run `make boot-image` using a clean build volume.
+From the repo root, run `VIDEO_SYNC_RELEASE=0.2.0 VIDEO_SYNC_IMAGE_PUBLIC_KEY="$PUBLIC_KEY_HEX" make boot-image` using a clean build volume.
 Then run the following with a fresh release number.
 
 ```sh
-python3 tools/package-images.py 0.1.1
-cat artifacts/releases/0.1.1/manifest.json
+python3 tools/package-images.py 0.2.0
+cat artifacts/releases/0.2.0/manifest.json
 ```
 
 The packager checks the disk signature, MBR partition types and provisioning
@@ -44,7 +43,7 @@ test signs it with an ephemeral test key. See the [test command](../installer/RE
    Add secrets `IMAGE_SIGNING_KEY` (entire PEM), `R2_ACCESS_KEY_ID` and
    `R2_SECRET_ACCESS_KEY`. Add variables `R2_BUCKET`, `R2_ACCOUNT_ID` and
    `VIDEO_SYNC_IMAGE_PUBLIC_KEY` (lowercase hex).
-4. Build the Mac installer with the same public key and public HTTPS prefix.
+4. Also set the repository variable `VIDEO_SYNC_IMAGE_PUBLIC_KEY` for the candidate image workflow. Keep it identical to the production environment public key. Build the Mac installer with the same public key and public HTTPS prefix.
    The private key and R2 credentials never go into the installer.
 
    ```sh

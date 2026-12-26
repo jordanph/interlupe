@@ -6596,6 +6596,8 @@ dependencies = [
  "hex",
  "hmac",
  "libc",
+ "ring",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6604,7 +6606,7 @@ dependencies = [
 
 [[package]]
 name = "video-sync-installer"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",

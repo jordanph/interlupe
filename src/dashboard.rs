@@ -193,6 +193,8 @@ pub struct Status {
     pub signal: Option<i32>,
     pub hdmi: Option<String>,
     pub version: String,
+    #[serde(default)]
+    pub system_version: Option<String>,
 }
 
 fn mac(key: &str, data: &impl Serialize) -> Result<Hmac<sha2::Sha256>> {
@@ -202,10 +204,10 @@ fn mac(key: &str, data: &impl Serialize) -> Result<Hmac<sha2::Sha256>> {
     h.update(&serde_json::to_vec(data)?);
     Ok(h)
 }
-fn sign(key: &str, data: &impl Serialize) -> Result<String> {
+pub(crate) fn sign(key: &str, data: &impl Serialize) -> Result<String> {
     Ok(hex::encode(mac(key, data)?.finalize().into_bytes()))
 }
-fn verify(key: &str, data: &impl Serialize, tag: &str) -> Result<()> {
+pub(crate) fn verify(key: &str, data: &impl Serialize, tag: &str) -> Result<()> {
     mac(key, data)?
         .verify_slice(&hex::decode(tag)?)
         .map_err(|_| anyhow::anyhow!("Authentication failed"))
@@ -440,7 +442,11 @@ impl Dashboard {
 impl Status {
     fn hardware(&mut self) {
         self.group_ready_supported = true;
-        self.version = env!("CARGO_PKG_VERSION").into();
+        self.system_version = fs::read_to_string("/etc/ota-version")
+            .ok()
+            .map(|s| s.trim().to_owned());
+        self.version = std::env::var("VIDEO_SYNC_RUNNING_VERSION")
+            .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into());
         self.uptime = monotonic();
         self.cpu = fs::read_to_string("/proc/stat").ok().and_then(|s| {
             let ticks = s

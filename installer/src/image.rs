@@ -11,7 +11,9 @@ use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 const SECTOR: u64 = 512;
-const DATA_ENTRY: usize = 446 + 2 * 16;
+fn data_entry(mbr: &[u8; 512]) -> usize {
+    if mbr[498] == 0x83 { 494 } else { 478 }
+}
 const MIB: u64 = 1024 * 1024;
 
 #[derive(
@@ -95,7 +97,7 @@ impl Base {
                 && mbr[450] == 0x0c
                 && mbr[466] == 0x83
                 && mbr[482] == 0x83
-                && mbr[494..510] == [0; 16],
+                && (mbr[494..510] == [0; 16] || mbr[498] == 0x83),
             "expected a base image with FAT boot, ext4 system, and ext4 data partitions"
         );
         let signature = u32::from_le_bytes(mbr[440..444].try_into()?);
@@ -105,7 +107,8 @@ impl Base {
             board.label()
         );
         let mut end = 1;
-        for entry in mbr[446..494].as_chunks::<16>().0 {
+        let entry_offset = data_entry(&mbr);
+        for entry in mbr[446..entry_offset + 16].as_chunks::<16>().0 {
             let start = u64::from(u32::from_le_bytes(entry[8..12].try_into()?));
             let count = u64::from(u32::from_le_bytes(entry[12..16].try_into()?));
             ensure!(
@@ -119,7 +122,7 @@ impl Base {
             "truncated base image"
         );
         let data_start = u64::from(u32::from_le_bytes(
-            mbr[DATA_ENTRY + 8..DATA_ENTRY + 12].try_into()?,
+            mbr[entry_offset + 8..entry_offset + 12].try_into()?,
         ));
         Ok(Self {
             file,
@@ -175,7 +178,8 @@ impl Base {
         let size = data.metadata()?.len();
         self.image_size(size)?;
         let mut mbr = self.mbr;
-        mbr[DATA_ENTRY + 12..DATA_ENTRY + 16]
+        let entry_offset = data_entry(&mbr);
+        mbr[entry_offset + 12..entry_offset + 16]
             .copy_from_slice(&u32::try_from(size / SECTOR)?.to_le_bytes());
         self.file.seek(SeekFrom::Start(SECTOR))?;
         data.rewind()?;

@@ -22,6 +22,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(hide = true)]
+    Updater {
+        #[arg(long)]
+        restore: bool,
+    },
     /// Serve PREPARE/READY/POLL sessions over TCP JSON lines.
     Coordinator(CoordinatorArgs),
     /// Follow a shared timeline with simulation or optional GStreamer decoding.
@@ -47,6 +52,7 @@ enum Command {
 
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
+        Command::Updater { restore } => video_sync::ota::serve(restore),
         Command::Coordinator(args) => coordinator::run(args),
         Command::Player(args) => player::run(args),
         Command::ClusterSize { config } => {

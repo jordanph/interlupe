@@ -3,6 +3,7 @@ mod flash;
 mod image;
 mod installations;
 mod provision;
+mod updates;
 mod wizard;
 
 use gpui::{

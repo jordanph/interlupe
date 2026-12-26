@@ -1102,8 +1102,9 @@ mod tests {
                     .filename
                     .ends_with(&format!("-{}.img", boards[index].slug()))
             );
-            let start = u32::from_le_bytes(mbr[486..490].try_into()?) as u64 * 512;
-            let length = u32::from_le_bytes(mbr[490..494].try_into()?) as u64 * 512;
+            let offset = if mbr[498] == 0x83 { 502 } else { 486 };
+            let start = u32::from_le_bytes(mbr[offset..offset + 4].try_into()?) as u64 * 512;
+            let length = u32::from_le_bytes(mbr[offset + 4..offset + 8].try_into()?) as u64 * 512;
             assert!(
                 length < 512 * 1024 * 1024,
                 "fixture should fit below the old minimum"

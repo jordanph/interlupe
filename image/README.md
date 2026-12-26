@@ -15,10 +15,11 @@ name for a fresh build, especially after changing Buildroot package or
 kernel selections. Allow several gigabytes of Docker storage and time
 for kernel, media and host-tool compilation.
 
-The build exports `sdcard.img`, its three partition images, `SHA256SUMS`,
+The build exports `sdcard.img`, boot, system and data images, `SHA256SUMS`,
 and root filesystem file hashes and symlink listings. The exported image in
-`artifacts/boot-image/` has a 32 MiB FAT partition, a 256 MiB system
-partition, and an empty 512 MiB data partition. The installer replaces the
+`artifacts/boot-image/` has a 32 MiB FAT partition, two 256 MiB system
+slots and an empty 512 MiB data partition. The standby slot initially holds a
+copy of the player binary for application-only updates. The installer replaces the
 data partition with one sized for the selected video.
 
 The Zero 2 W uses Raspberry Pi Linux 6.12, the Pi firmware pinned by
@@ -38,7 +39,7 @@ or a local base image. For a local build, keep
 manual process below.
 
 Write `sdcard.img` as a custom image to a **spare** microSD card.
-On a Linux machine, mount the third partition (label `video-data`).
+On a Linux machine, mount the fourth partition (label `video-data`).
 The paths below are relative to that partition. The same paths appear
 under `/data` at runtime.
 
@@ -73,8 +74,9 @@ LAN IPv4 address. After 15 seconds in the same state, HDMI shows either
 Wi-Fi or DHCP guidance and the Pi keeps retrying. Playback starts when Wi-Fi is ready, even
 if other players are still booting. A single-player cluster can start offline.
 The data partition is mounted `noexec`.
-To update the player, rebuild the image and preserve the data
-partition or back it up and restore it before using a replacement card.
+For [dashboard updates](../docs/network-updates.md), supply the release public
+key and version when building. Unkeyed development builds leave the updater
+disabled. Cards predating this layout require a one-time reflash.
 
 ## On-screen troubleshooting
 
@@ -155,7 +157,7 @@ inventory and physical measurement plan.
 
 ## Initial Zero 2 W build verification
 
-The generated image is 800 MiB, including the 512 MiB data partition.
+The original single-slot build was 800 MiB. A/B images are now 1,056 MiB plus the MBR.
 About 109 MiB of space is used in the boot and root partitions combined,
 including filesystem metadata. The image checksums and read-only ext4
 checks passed. Under ARMv7 userspace emulation, the built `ffprobe`

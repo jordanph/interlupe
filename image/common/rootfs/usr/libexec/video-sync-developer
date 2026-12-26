@@ -9,7 +9,7 @@ if grep -qx persistent /data/developer; then
     set -- "$@" --persist-health /data/state/health.jsonl
 fi
 while [ -f /run/developer/paused ]; do sleep 1; done
-program=/usr/bin/video-sync
+program=/usr/libexec/video-sync-launch
 if [ -x /run/developer/video-sync ]; then
     program=/run/developer/video-sync
 fi

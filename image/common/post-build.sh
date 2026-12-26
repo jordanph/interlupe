@@ -7,7 +7,17 @@ case "$2" in
     *) echo "Unknown image board: $2" >&2; exit 2 ;;
 esac
 install -d "$target/data"
-printf '%s-03\n' "$disk_signature" > "$target/etc/video-sync-data-partuuid"
+printf '%s\n' "${VIDEO_SYNC_IMAGE_PUBLIC_KEY:-}" > "$target/etc/ota-key"
+printf '%s\n' "${VIDEO_SYNC_RELEASE:-0.2.0}" > "$target/etc/ota-version"
+cp "$(dirname "$0")/../$2/config.txt" "$(dirname "$0")/../$2/cmdline.txt" "$BINARIES_DIR/rpi-firmware/"
+cp "$target/usr/bin/video-sync" "$BINARIES_DIR/player.bin"
+# Changes to the immutable boot stack require a fresh card.
+(cd "$BINARIES_DIR"; sha256sum zImage bcm2710-rpi-zero-2-w.dtb rpi-firmware/bootcode.bin rpi-firmware/start.elf rpi-firmware/fixup.dat rpi-firmware/config.txt rpi-firmware/cmdline.txt rpi-firmware/overlays/disable-bt.dtbo rpi-firmware/overlays/vc4-kms-v3d.dtbo) > "$BINARIES_DIR/boot-inputs"
+cat "$BINARIES_DIR/boot-inputs" "$(dirname "$0")/init" "$target/etc/ota-key" | sha256sum | cut -c1-64 > "$target/etc/ota-platform"
+cp "$target/etc/ota-key" "$BINARIES_DIR/ota-public.hex"
+cp "$target/etc/ota-platform" "$BINARIES_DIR/ota-platform"
+cp "$target/etc/ota-version" "$BINARIES_DIR/ota-version"
+printf '%s-04\n' "$disk_signature" > "$target/etc/video-sync-data-partuuid"
 ln -snf /run/resolv.conf "$target/etc/resolv.conf"
 rm -f "$target/etc/init.d/S50sshd"
 
@@ -25,7 +35,7 @@ for plugin in "$target/usr/lib/gstreamer-1.0/"*.so; do
 done
 
 inittab="$target/etc/inittab"
-for service in wifi dhcp ssh player; do
+for service in updater wifi dhcp ssh player; do
     line="::respawn:/usr/libexec/video-sync-$service"
     if ! grep -Fxq "$line" "$inittab"; then
         printf '%s\n' "$line" >> "$inittab"

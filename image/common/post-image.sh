@@ -4,6 +4,7 @@ set -eu
 common=$(dirname "$0")
 board=$2
 "$common/verify-target.sh" "$TARGET_DIR" "$board"
+sh "$common/recovery.sh"
 GENIMAGE_TMP="$BUILD_DIR/genimage-video-sync"
 empty_root=$(mktemp -d)
 trap 'rmdir "$empty_root"' EXIT

@@ -6,6 +6,7 @@ disable_overscan=1
 disable_splash=1
 enable_uart=1
 auto_initramfs=0
+initramfs recovery.cpio.gz followkernel
 gpu_mem=76
 dtoverlay=disable-bt
 dtoverlay=vc4-kms-v3d

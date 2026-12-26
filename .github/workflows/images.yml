@@ -13,6 +13,9 @@ jobs:
           persist-credentials: false
       - name: Build a clean base and verify the empty data partition
         run: |
+          export VIDEO_SYNC_RELEASE="${GITHUB_REF_NAME#images-v}"
+          export VIDEO_SYNC_IMAGE_PUBLIC_KEY="${{ vars.VIDEO_SYNC_IMAGE_PUBLIC_KEY }}"
+          [[ $VIDEO_SYNC_IMAGE_PUBLIC_KEY =~ ^[0-9a-f]{64}$ ]]
           sh tools/boot-image.sh
           cd artifacts/boot-image
           sha256sum -c SHA256SUMS

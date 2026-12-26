@@ -21,6 +21,7 @@ for file in $wifi_files; do
 done
 
 for path in \
+    /usr/libexec/video-sync-launch /usr/libexec/video-sync-updater /sbin/switch_root \
     /bin/busybox /lib/ld-linux-armhf.so.3 /usr/bin/video-sync /usr/bin/ffprobe \
     /usr/sbin/fbset /sbin/fbsplash /etc/init.d/S12boot-splash \
     /usr/libexec/video-sync-splash /usr/share/video-sync/boot-splash.ppm.gz \

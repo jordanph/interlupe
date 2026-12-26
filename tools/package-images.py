@@ -20,7 +20,7 @@ def package(folder, board, signature, output):
     with source.open("rb") as image:
         mbr = image.read(512)
         if (mbr[510:] != b"\x55\xaa" or struct.unpack_from("<I", mbr, 440)[0] != signature
-                or mbr[450:499:16] != bytes([12, 131, 131, 0])):
+                or mbr[450:499:16] not in (bytes([12, 131, 131, 0]), bytes([12, 131, 131, 131]))):
             raise ValueError(f"wrong board or partition layout for {board}")
         image.seek(0)
         with gzip.GzipFile(str(target), "wb", compresslevel=6, mtime=0) as compressed:
@@ -52,6 +52,28 @@ def main():
     }
     manifest = dict(schema=1, version=args.version, min_installer_version="0.1.1",
                     provisioning_version=1, boards=boards)
+    with (args.input / "sdcard.img").open("rb") as disk:
+        mbr = disk.read(512)
+        if mbr[498] == 131:
+            if (args.input / "ota-version").read_text().strip() != args.version:
+                parser.error("set VIDEO_SYNC_RELEASE when building the image")
+            manifest["min_installer_version"] = "0.2.0"
+            ota = {"platform": (args.input / "ota-platform").read_text().strip()}
+            for name, entry, file in [("system", 462, "rootfs.ext4"), ("player", 478, "video-sync")]:
+                start, sectors = struct.unpack_from("<II", mbr, entry + 8)
+                disk.seek(start * 512)
+                payload = args.input / file
+                size = payload.stat().st_size
+                if sectors != 524288 or size > sectors * 512:
+                    parser.error("invalid OTA partition size")
+                digest = hashlib.sha256()
+                with payload.open("rb") as source:
+                    for block in chunks(source):
+                        if disk.read(len(block)) != block:
+                            parser.error("update does not match disk")
+                        digest.update(block)
+                ota[name] = dict(offset=start * 512, size=size, sha256=digest.hexdigest())
+            manifest["ota"] = ota
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(out)
 

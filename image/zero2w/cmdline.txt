@@ -1,1 +1,1 @@
-console=serial0,115200 root=PARTUUID=5653594e-02 rootfstype=ext4 rootwait ro net.ifnames=0 quiet logo.nologo vt.global_cursor_default=0
+console=serial0,115200 root=PARTUUID=5653594e-02 rootfstype=ext4 rootwait ro panic=5 net.ifnames=0 quiet logo.nologo vt.global_cursor_default=0

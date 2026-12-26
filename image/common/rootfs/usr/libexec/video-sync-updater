@@ -1,0 +1,4 @@
+#!/bin/sh
+while [ ! -s /data/dashboard.key ] || [ ! -e /dev/ota-slot ] || ! grep -Eq '^[0-9a-f]{64}$' /etc/ota-key; do sleep 30; done
+sleep 2
+exec /usr/bin/video-sync updater

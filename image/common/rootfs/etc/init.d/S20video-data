@@ -3,9 +3,31 @@ set -eu
 
 case "$1" in
     start)
+        if [ -e /dev/ota-trial ]; then
+            # The initramfs armed the hardware timer before switching roots.
+            (
+                i=0
+                while [ "$i" -lt 60 ]; do
+                    if [ -e /run/ota/confirmed ]; then
+                        printf V > /dev/watchdog
+                        exit
+                    fi
+                    echo 1 > /dev/watchdog
+                    sleep 4
+                    i=$((i + 1))
+                done
+                /sbin/reboot
+            ) </dev/null >/dev/null 2>&1 &
+        fi
         : > /run/resolv.conf
         partuuid=$(cat /etc/video-sync-data-partuuid)
         mount -t ext4 -o nosuid,nodev,noexec "/dev/disk/by-partuuid/$partuuid" /data
+        install -d -m 0700 /data/ota
+        install -d -m 0755 /run/ota
+        mount -t tmpfs -o size=20m,nosuid,nodev,mode=0755 tmpfs /run/ota
+        if [ -s /etc/ota-key ]; then
+            /usr/bin/video-sync updater --restore || :
+        fi
         if [ -s /data/hosts ]; then
             cat /etc/hosts /data/hosts > /run/hosts
             mount -o bind /run/hosts /etc/hosts

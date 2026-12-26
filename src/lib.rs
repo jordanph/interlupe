@@ -4,6 +4,7 @@ pub mod cluster;
 pub mod coordinator;
 pub mod diagnostics;
 pub mod media;
+pub mod ota;
 pub mod player;
 pub mod protocol;
 pub mod rate;
