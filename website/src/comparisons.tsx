@@ -18,7 +18,7 @@ export const comparisons = [
       ["Change a clip", "Replace the video on the USB drive", "Prepare an updated card on your Mac"],
     ],
     heading: "What would a three-projector installation need?",
-    example: "With Lūpa, connect three players to a switch or router and put each USB drive in its player’s SYNC port. With Video Sync, assign the three clips in one batch on your Mac. Write three cards, put one in each Pi and connect the projectors. If the gallery has suitable Wi-Fi, you can skip the network cables.",
+    example: "With Lūpa, connect three players to a switch or router and put each USB drive in its player’s SYNC port. With Video Sync, assign the three clips in one batch on your Mac. Write three cards, put one in each Pi and connect the projectors. The Pis can create a private wireless network even if the gallery has no Wi-Fi.",
     choice: "Choose Lūpa if staff need to swap USB drives between exhibitions or if you use analogue displays. Video Sync suits a fixed HDMI installation where you can prepare the cards in advance and reuse your own Raspberry Pis.",
     source: "https://lupaplayer.com/",
     reference: "Lūpa’s guide to Loop and Sync modes",

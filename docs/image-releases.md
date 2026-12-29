@@ -126,7 +126,7 @@ fi
 curl -fsSI "$INSTALLER_URL" || exit 1
 (cd website && SITE_URL='' INSTALLER_URL="$INSTALLER_URL" npm run build) || exit 1
 preview=$(mktemp -d)
-cp website/dist/*.html website/dist/*.webp website/dist/*.png website/dist/*.svg website/dist/styles.css website/dist/currency.js "$preview/"
+cp website/dist/*.html website/dist/*.webp website/dist/*.png website/dist/*.svg website/dist/*.ffpreset website/dist/styles.css website/dist/currency.js "$preview/"
 printf '/*\n  X-Robots-Tag: noindex, nofollow\n' > "$preview/_headers"
 printf 'User-agent: *\nDisallow: /\n' > "$preview/robots.txt"
 npx wrangler pages deploy "$preview" --project-name multiscreen-preview-7c42

@@ -1,3 +1,4 @@
+import { topics } from "../src/help"
 import { installerDownload } from "./download"
 import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -9,13 +10,14 @@ const pages: Page[] = [
   {
     file: "index.html",
     title: "Video Sync | Free Raspberry Pi video synchronization software",
-    description: "Sync 1080p H.264 MP4 loops across up to 16 screens with free Mac software and Raspberry Pi Zero 2 W players. See the board price and setup guide.",
+    description: "Sync 1080p H.264 MP4 loops across up to 16 screens with free Mac software and Raspberry Pi Zero 2 W players. See hardware costs and setup guide.",
   },
   {
     file: "setup.html",
     title: "Getting started with Raspberry Pi video sync | Video Sync",
     description: "Set up free Video Sync software on your Mac, write a microSD card for each Raspberry Pi and start synchronized HDMI playback over Wi-Fi or Ethernet.",
   },
+  ...topics.map(([topic, title, description]) => ({ file: topic + ".html", title: title + " | Video Sync", description, topic })),
   ...comparisons.map(item => ({
     file: `video-sync-vs-${item.slug}.html`,
     title: item.title,

@@ -1,6 +1,6 @@
 # Video Sync website
 
-Use Node.js 22.18+ and Python 3. Both download buttons use the same ZIP.
+Use Node.js 22.18+ and Python 3. All installer links use the same ZIP.
 Set `INSTALLER_URL` to an existing HTTPS download URL, or on an Apple
 silicon Mac run `./tools/bundle-preview.sh` from the repository root first.
 Without a URL, the site build checks the signature of the local app bundle
@@ -12,6 +12,7 @@ Run these commands from this directory.
 ```sh
 npm ci
 npm run build
+python3 scripts/check.py
 npm run preview
 ```
 
@@ -52,3 +53,9 @@ The homepage contains SoftwareApplication JSON-LD. The comparison pages,
 their titles, descriptions and references live in `src/comparisons.tsx`.
 Each entry creates a static page, homepage link and related links.
 Check the linked vendor documentation when updating comparisons.
+
+The help pages are generated from the topics in `src/help.tsx`.
+The gallery scenes in `public/loop.webp` and `public/sync.webp` are generated
+illustrations. Replace the two placeholders in `src/features.tsx` with a
+photo of the mounted player and footage of two real displays during playback.
+Keep their captions accurate and use a poster with on-demand video loading.

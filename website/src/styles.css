@@ -108,3 +108,38 @@ nav [aria-current], .management a { color: var(--color-primary); }
 @media (max-width: 370px) {
   nav a[href="./#cost"] { display: none; }
 }
+
+footer { flex-wrap: wrap; height: auto; padding-block: 36px; gap: 20px; }
+nav .nav-download { color: var(--color-primary); border: 1px solid #527665; border-radius: 30px; padding: 8px 16px; }
+nav .nav-download:hover { color: #090b0b; background: var(--color-primary); }
+.more { display: inline-flex; align-items: center; gap: 6px; margin-top: 24px; }
+.more, .pair a, #requirements a { color: var(--color-primary); }
+.more:hover, .pair a, #requirements a { text-decoration: underline; text-underline-offset: 4px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; }
+.pair img, .placeholder { border-radius: 14px; margin-bottom: 28px; }
+.pair h2 { margin-bottom: 16px; }
+.pair p { max-width: 54ch; }
+.placeholder, .diagram { background: #101715; color: #bcf5d6; display: flex; align-items: center; justify-content: center; border-radius: 14px; }
+.placeholder { aspect-ratio: 16/7; gap: 12px; border: 1px dashed #41554b; flex-direction: column; color: #acb3b1; }
+.diagram { padding: 38px 4%; font-size: 14px; background: radial-gradient(ellipse, #1c352c, #0e1513); }
+.chain, .wireless { display: grid; justify-items: center; gap: 8px; }
+.chain b { border: 1px solid #77ac92; padding: 10px clamp(8px, 2vw, 30px); border-radius: 8px; color: white; background: #0f1b16; }
+.wireless { width: 38%; border-bottom: 2px dashed #77ac92; padding-bottom: 12px; margin-top: -16px; }
+td { overflow-wrap: anywhere; }
+.guide pre { margin-top: 18px; padding: 18px; border-radius: 10px; background: #15221d; white-space: pre-wrap; }
+@media(max-width: 960px) {
+  nav { gap: 16px; font-size: 14px; }
+  #cost { display: block; }
+}
+@media(max-width: 760px) {
+  header { height: auto; flex-wrap: wrap; padding-block: 16px; gap: 14px; position: relative; }
+  nav { width: 100%; justify-content: space-between; gap: 6px; font-size: clamp(12px, 3.5vw, 15px); }
+  nav .nav-download { position: absolute; top: 12px; right: 0; }
+  nav a[href="./#cost"] { display: block; }
+  .pair { grid-template-columns: 1fr; }
+  .diagram { font-size: 12px; }
+  .hero { padding-block: 42px; }
+  footer { justify-content: start; }
+}
+@media(max-width: 540px) {
+}

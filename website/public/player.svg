@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 246" fill="none" stroke="#94ceaf" stroke-width="1.3">
+  <title>Raspberry Pi Zero 2 W connection guide</title>
+  <rect x="65" y="50" width="260" height="120" rx="14" fill="#163b30"/>
+  <g fill="#090b0b">
+    <circle cx="79" cy="64" r="6"/><circle cx="311" cy="64" r="6"/>
+    <circle cx="79" cy="156" r="6"/><circle cx="311" cy="156" r="6"/>
+    <rect x="145" y="85" width="54" height="54" rx="3"/>
+    <rect x="222" y="89" width="40" height="39" rx="2"/>
+  </g>
+  <path stroke="#decd87" stroke-linecap="round" stroke-width="4" stroke-dasharray=".1 10" d="M99 60h192M99 69h192"/>
+  <g fill="#99b3aa" stroke="#dfede8">
+    <rect x="65" y="82" width="48" height="56" rx="2"/>
+    <rect x="90" y="143" width="45" height="31" rx="2"/>
+    <rect x="215" y="151" width="31" height="23" rx="2"/>
+    <rect x="266" y="151" width="31" height="23" rx="2"/>
+  </g>
+  <path d="M42 89h24v42H42l-7-7V89z" fill="#394c46"/>
+  <path d="M49 88V48M112 175v23M230 175v23M282 175v23l12 12M86 25h239M325 19v12M86 19v12"/>
+  <g font-family="system-ui,sans-serif" font-size="14" stroke="none" fill="#bcf5d6" text-anchor="middle">
+    <text x="44" y="39">microSD</text>
+    <text x="205" y="17">65 mm</text>
+    <text x="112" y="217">Mini HDMI</text>
+    <text x="230" y="217">USB</text>
+    <text x="320" y="227">Micro USB power</text>
+  </g>
+</svg>

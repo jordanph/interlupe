@@ -2,7 +2,8 @@ import React from "react"
 
 const board = 28.50
 const lupa = 329
-const supplier = "https://core-electronics.com.au/raspberry-pi-zero-2-w-wireless.html"
+const counts = [1, 2, 4]
+const supplier = "https://core-electronics.com.au/raspberry-pi-zero-2-w-wireless"
 
 // Foreign currency units per AUD, Reserve Bank of Australia.
 const rateDate = "29 December 2026"
@@ -30,7 +31,7 @@ const currencies: [string, number, string][] = [
 ]
 
 function Price({ amount }: { amount: number }) {
-  return <span data-aud={amount}>A${amount.toFixed(2)}</span>
+  return <span data-aud={amount.toFixed(2)}>A${amount.toFixed(2)}</span>
 }
 
 function Currency() {
@@ -50,21 +51,31 @@ function Rates() {
   return <>Estimates use <a href="https://www.rba.gov.au/statistics/frequency/exchange-rates.html">RBA exchange rates</a> from {rateDate}. Local prices may vary.</>
 }
 
+function EstimateNote() {
+  return <p className="text-sm mt-5">Australian retail estimates on 30 December 2026 include GST and exclude delivery. <a href={supplier}>Core Electronics</a> lists a one-board limit per customer. Larger totals assume the same unit price elsewhere. <Rates /></p>
+}
+
 export function HardwareCosts() {
   return <section id="cost" className="split">
     <div>
-      <h2 className="mb-5">Video Sync is free</h2>
-      <p className="mb-6 max-w-xs">No subscription or per-screen fees. You supply the hardware.</p>
+      <h2 className="mb-5">Build your installation</h2>
+      <p className="max-w-sm">The software is free, with no subscription or per-screen fees. Use one Raspberry Pi Zero 2 W per screen.</p>
+      <p className="text-primary text-4xl font-semibold mt-6"><Price amount={board} /></p>
+      <p className="mb-5">Per screen · board only</p>
+      <Currency />
+      <img className="mt-7 max-w-full" src="player.svg" width="375" height="231" loading="lazy" alt="Pi Zero 2 W diagram. Insert the microSD on the left. Along the bottom are mini HDMI, USB data and micro USB power, from left to right." />
     </div>
     <div>
       <h3>Raspberry Pi Zero 2 W</h3>
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mb-4">
-        <span aria-live="polite" className="text-primary text-4xl font-semibold tracking-tight"><Price amount={board} /></span>
-        <Currency />
-      </div>
-      <p>Buy one board per screen. You’ll also need a micro USB power supply, a microSD card and a mini HDMI to HDMI cable for each one.</p>
-      <p className="text-sm mt-4">Board only, including GST, from <a href={supplier}>Core Electronics</a> on 13 December 2026. <Rates /></p>
-      <a className="inline-block mt-5" href="video-sync-vs-lupa.html#prices">Compare costs for one, two or four screens</a>
+      <table className="mt-4 mb-7">
+        <caption className="sr-only">Estimated cost of Raspberry Pi boards only</caption>
+        <thead><tr><th scope="col">Screens</th><th scope="col">Boards</th><th scope="col">Board cost</th></tr></thead>
+        <tbody>{counts.map(n => <tr key={n}><th scope="row">{n}</th><td>{n}</td><td><Price amount={board * n} /></td></tr>)}</tbody>
+      </table>
+      <h3>What else you’ll need</h3>
+      <p>Reuse a microSD card, micro USB power supply and mini HDMI to HDMI cable for each screen. These accessories are excluded from the prices above.</p>
+      <EstimateNote />
+      <a className="inline-block mt-5" href="#compare">Compare with other players</a>
     </div>
   </section>
 }
@@ -72,15 +83,15 @@ export function HardwareCosts() {
 export function LupaCosts() {
   return <>
     <h2 id="prices">What does the hardware cost?</h2>
-    <p>Video Sync is free. The <a href="./#cost">Zero 2 W price</a> covers the board alone. Add a micro USB power supply, microSD card and mini HDMI to HDMI cable per screen. The <a href="https://lupaplayer.com/pages/buy-lupa">Lūpa player</a> includes power, HDMI and Ethernet cables. You supply a USB drive.</p>
+    <p>The <a href="https://lupaplayer.com/pages/buy-lupa">Lūpa player</a> includes power, HDMI and Ethernet cables. You supply a USB drive. Video Sync is free. Its column shows the <a href="./#cost">Raspberry Pi Zero 2 W board</a> alone, assuming you already have a microSD card, power supply and HDMI cable for each screen.</p>
     <div className="mt-5"><Currency /></div>
     <table className="mt-3">
       <caption className="sr-only">Estimated hardware prices</caption>
       <thead><tr><th scope="col">Screens</th><th scope="col">Lūpa player</th><th scope="col">Zero 2 W board only</th></tr></thead>
-      <tbody>{[1, 2, 4].map(n =>
+      <tbody>{counts.map(n =>
         <tr key={n}><th scope="row">{n}</th><td><Price amount={lupa * n} /></td><td><Price amount={board * n} /></td></tr>
       )}</tbody>
     </table>
-    <p className="text-sm">Australian unit prices on 13 December 2026 include GST and exclude delivery. Check supplier limits for multiple boards. <Rates /></p>
+    <EstimateNote />
   </>
 }

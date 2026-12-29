@@ -1,3 +1,7 @@
+import { FAQ } from "./faq"
+import { Screenshot, DashboardGuide } from "./guide"
+import { Features, Demonstrations } from "./features"
+import { HelpPage, type Topic } from "./help"
 import { HardwareCosts } from "./costs"
 import { CompareLinks, ComparisonPage, type Comparison } from "./comparisons"
 import React from "react"
@@ -6,18 +10,9 @@ import { Button } from "./components/ui/button"
 
 const steps = [
   [Film, "Assign your videos", "Add a player for each screen in the Mac app. Choose a clip for each one and the installer checks that the frame counts match."],
-  [MemoryStick, "Prepare the cards", "Choose Wi-Fi or Ethernet, then write a microSD card for each player. The installer verifies every card before ejecting it."],
-  [MonitorPlay, "Power on", "Connect each Raspberry Pi to its screen over HDMI and switch it on. The players find each other and loop their clips on a shared timeline."],
+  [MemoryStick, "Prepare the cards", "Choose a network for multiple screens. Write a microSD card for each player. The installer verifies every card before ejecting it."],
+  [MonitorPlay, "Power on", "Connect each Raspberry Pi to its screen over HDMI and switch it on. Playback starts automatically."],
 ] as const
-
-const questions = [
-  ["Can each screen show a different video?", "Yes. Each player reads its own file. You can split a panorama into separate clips before importing them, or show entirely different scenes of the same length."],
-  ["Does my Mac have to stay connected?", "No. Once the cards are ready, the Raspberry Pis handle playback. They exchange timing information over the local network. The videos stay on the cards."],
-  ["Can I run a single screen offline?", "Yes. Add one player and leave Dashboard networking and Developer Mode off to skip network setup. The Pi starts looping its video as soon as it boots."],
-  ["Can I move Dashboard to another Mac?", "Yes. Export the installation from Dashboard and protect it with a password. Import the .vsync file on the other Mac and connect to the players’ network. Both Macs can control playback without rewriting the cards."],
-  ["What happens after a power cut?", "Playback starts automatically when power returns. If one player restarts while the others keep running, it seeks to the current position when it rejoins."],
-  ["How closely do the screens match?", "In two five-minute tests at 30 fps, the largest measured gap between players delivering decoded frames was 5.87 ms. The timing of the images on physical displays still needs verification."],
-]
 
 function Preview() {
   return <figure aria-label="Illustration of three players showing a continuous forest panorama at the same timecode">
@@ -36,10 +31,12 @@ function Home({ download }: { download: string }) {
   return <>
     <div className="hero">
       <h1>Multiple screens.<br /><em>One timeline.</em></h1>
-      <p>Video Sync is free software for keeping up to 16 screens in sync.<br className="hidden sm:block" /> Bring one Raspberry Pi Zero 2 W per screen and install from your Mac.</p>
+      <p>Loop a film or sync up to 16 screens in a gallery, museum or exhibition.<br className="hidden sm:block" /> Free Mac software and one Raspberry Pi Zero 2 W per screen.</p>
       <DownloadButton download={download} />
+      <a className="more" href="#how">See how it works <ChevronDown size={16}/></a>
     </div>
     <Preview />
+    <Features />
     <section id="how">
       <h2>How it works</h2>
       <div className="grid gap-9 md:grid-cols-3">
@@ -48,6 +45,7 @@ function Home({ download }: { download: string }) {
           <h3>{title}</h3><p>{copy}</p>
         </div>)}
       </div>
+      <a className="more" href="setup.html">Follow the setup guide <ArrowRight size={16}/></a>
     </section>
     <section className="management">
       <div>
@@ -61,22 +59,26 @@ function Home({ download }: { download: string }) {
       </div>
     </section>
     <HardwareCosts />
+    <Demonstrations />
     <section id="requirements" className="split">
       <h2>Requirements</h2>
       <dl>
-        <dt>Free software for up to 16 screens</dt><dd>No subscription or per-screen fee. If you already have the hardware, you can get started for free.</dd>
-        <dt>Setup</dt><dd>A Mac with Video Sync Installer and a microSD card reader.</dd>
-        <dt>Per screen</dt><dd>A Raspberry Pi Zero 2 W, micro USB power supply, microSD card and mini HDMI to HDMI cable.</dd>
-        <dt>Network</dt><dd>For multiple players, choose private Wi-Fi without a router, an existing 2.4 GHz WPA2 Personal network or Ethernet. The Zero 2 W needs a USB adapter for Ethernet.</dd>
-        <dt>Video</dt><dd>H.264 MP4 up to 1920 × 1080 at a constant 23.976, 24, 25, 29.97 or 30 fps. Use 8-bit 4:2:0, disable B-frames and start with a keyframe at zero. Include a keyframe at least every two seconds. All clips need the same frame rate and frame count.</dd>
+        <dt>Setup</dt><dd>An Apple silicon Mac, a microSD card reader and internet access for the first download.</dd>
+        <dt>Per screen</dt><dd>One <a href="#cost">Pi Zero 2 W with accessories</a> and an HDMI display or projector.</dd>
+        <dt>Network</dt><dd>Optional for one screen. For multiple screens, choose <a href="network.html">private Wi-Fi, existing Wi-Fi or Ethernet</a>.</dd>
+        <dt>Video</dt><dd>Full HD H.264 MP4 up to 30 fps. The installer checks your files before writing the cards. <a href="video.html">See export settings</a>.</dd>
       </dl>
     </section>
-    <CompareLinks />
+
     <section id="faq" className="split">
       <h2>FAQ</h2>
-      <div>{questions.map(([q,a]) => <details key={q}>
-        <summary>{q}<ChevronDown size={18} /></summary><p>{a}</p>
-      </details>)}</div>
+      <FAQ />
+    </section>
+    <CompareLinks />
+    <section className="text-center">
+      <h2>Ready to get started?</h2>
+      <DownloadButton download={download} />
+      <a className="more" href="setup.html">Read the setup guide <ArrowRight size={16}/></a>
     </section>
   </>
 }
@@ -88,12 +90,6 @@ function DownloadButton({ download }: { download: string }) {
   </div>
 }
 
-function Screenshot({ name, alt }: { name: string, alt: string }) {
-  return <a className="screenshot" href={name + ".png"} aria-label={"Enlarge screenshot of " + alt}>
-    <img src={name + ".png"} width="1070" height="800" loading="lazy" alt={alt} />
-  </a>
-}
-
 function Guide({ download }: { download: string }) {
   return <article className="guide">
     <h1>Getting started</h1>
@@ -103,11 +99,12 @@ function Guide({ download }: { download: string }) {
     <p className="text-sm">This example uses two screens. The screenshots show simulated cards, player status and updates. Select any screenshot to enlarge it.</p>
 
     <h2>1. Assign a video to each screen</h2>
-    <p>In <strong>Players</strong>, use <strong>Add player</strong> or <strong>Remove last</strong> to match your screen count. Name each player and select <strong>Choose video…</strong> to add its H.264 MP4. Wait for the installer to check that the frame rates and frame counts match.</p>
+    <p>In <strong>Players</strong>, use <strong>Add player</strong> or <strong>Remove last</strong> to match your screen count. Name each player and select <strong>Choose video…</strong> to add its <a href="video.html">H.264 MP4</a>. Wait for the installer to check that the frame rates and frame counts match.</p>
     <p>For one screen, choose whether to connect it for Dashboard controls. Leave networking off for offline playback and skip to step 3.</p>
     <Screenshot name="players" alt="Players with two matching clips assigned to video-a and video-b" />
 
     <h2>2. Choose a network</h2>
+    <p>For one offline screen, leave Dashboard networking and Developer Mode off and skip to Output. <a href="network.html">Compare network options</a>.</p>
     <p>For two or more screens, choose <strong>Private Wi-Fi</strong> and enter the two-letter country code where the players will run. One Pi hosts the network, so you don’t need a router.</p>
     <p>To reach the players from your usual network, choose <strong>Existing Wi-Fi</strong> for a shared 2.4 GHz WPA2 Personal network or <strong>Ethernet</strong> with a USB adapter on each Pi.</p>
     <Screenshot name="network" alt="Network with Private Wi-Fi selected and AU entered for Australia" />
@@ -128,20 +125,11 @@ function Guide({ download }: { download: string }) {
     <p>Wait for verification and ejection, then label the card with the player name. Repeat for every player. Once all cards are verified, insert each into its Pi, connect HDMI and any Ethernet cables, then turn on the power. Playback starts automatically.</p>
     <Screenshot name="finish" alt="Write SD cards confirming both cards are verified and ejected" />
 
-    <h2 id="dashboard">Control playback from Dashboard</h2>
-    <p>Select <strong>Dashboard</strong> at the bottom left and open your saved installation. Connect your Mac to the players’ network. For Private Wi-Fi, use <strong>Join network</strong>. This may disconnect your Mac from its usual Wi-Fi.</p>
-    <p>Check each player’s health or open <strong>Details</strong> for diagnostics. Pause, play, restart or mute the group. To jump to a point in the loop, enter minutes and seconds and select <strong>Seek</strong>. Keep the app open until all players confirm the change.</p>
-    <Screenshot name="dashboard" alt="Dashboard showing two healthy players and group playback controls" />
-
-    <h2 id="updates">Update players over the network</h2>
-    <p>In Dashboard, select <strong>Check for updates</strong> while your Mac has internet access. With all compatible players connected, choose <strong>Stage player app</strong> or <strong>Stage system</strong> and confirm the transfer. Playback continues while the update copies to the players.</p>
-    <p>Restart playback for an app update or reboot the players for a system update. To wait until after the show, enter a local time and choose <strong>Schedule…</strong>. Keep the app open and the Mac awake and connected until the update finishes.</p>
-    <Screenshot name="updates" alt="A staged player app update with Restart playback and Schedule options" />
-    <p>To replace a video, choose <strong>Edit or reflash…</strong> and prepare the affected card again. Network updates change player software only.</p>
+    <DashboardGuide />
   </article>
 }
 
-export type Page = { file: string, title: string, description: string, item?: Comparison }
+export type Page = { file: string, title: string, description: string, item?: Comparison, topic?: Topic }
 
 export function Site({ page, canonical, download }: { page: Page, canonical?: string, download: string }) {
   const { title, description, file, item } = page
@@ -178,16 +166,22 @@ export function Site({ page, canonical, download }: { page: Page, canonical?: st
       <header>
         <a className="brand" href="./"><img src="icon.svg" alt="" width="36" height="36" />Video Sync</a>
         <nav>
+          <a href="./#features">Features</a>
+          <a href="./#cost">Hardware &amp; cost</a>
           <a href="setup.html" aria-current={file === "setup.html" ? "page" : undefined}>Getting started</a>
-          <a className="hidden md:block" href="./#how">How it works</a>
-          <a href="./#cost">Cost</a>
-          <a className="hidden sm:block" href="./#compare">Compare</a>
-          <a className="hidden lg:block" href="./#requirements">Requirements</a>
-          <a className="hidden sm:block" href="./#faq">FAQ</a>
+          <a href="help.html" aria-current={page.topic === "help" ? "page" : undefined}>Help</a>
+          <a className="nav-download" href={download} download>Download</a>
         </nav>
       </header>
-      <main>{item ? <ComparisonPage item={item} /> : home ? <Home download={download} /> : <Guide download={download} />}</main>
-      <footer><a href="./">Video Sync</a><a href={!home ? "./" : "setup.html"}>{!home ? "Home" : "Getting started"} <ArrowRight size={15} /></a></footer>
+      <main>{item ? <ComparisonPage item={item} /> : page.topic ? <HelpPage topic={page.topic} /> : home ? <Home download={download} /> : <Guide download={download} />}</main>
+      <footer>
+        <a href="./">Video Sync</a>
+        <a href="setup.html">Getting started</a>
+        <a href="video.html">Video settings</a>
+        <a href="help.html">Help</a>
+        <a href="faq.html">FAQ</a>
+        <a href="./#compare">Compare players</a>
+      </footer>
     </body>
   </html>
 }
