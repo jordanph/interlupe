@@ -1,4 +1,6 @@
 # Local builds and development tools
+/node_modules/
+/.wrangler/
 /target/
 /installer/target/
 __pycache__/

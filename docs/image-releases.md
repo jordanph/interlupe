@@ -93,3 +93,27 @@ manifest in its cache and rejects lower versions and changed releases at the
 same version. Clearing the entire cache resets that history. A signed manifest
 has no expiry, so an offline client cannot establish freshness. Plan signing
 key rotation with an installer update before changing the production key.
+
+## Cloudflare preview without a custom domain
+
+Run `./tools/bundle-preview.sh` from the repository root on macOS to rebuild
+the local installer with automatic downloads. It uses the public test key
+and the [signed test manifest](https://pub-c76323625f0745b4a48f1136e49e8f73.r2.dev/images/stable.json)
+in the `multiscreen-test-images` R2 bucket. Opening Output downloads the
+Zero 2 W image or reuses the verified cache. Keep the test key and rate-limited
+development endpoint separate from production releases.
+
+The [website preview](https://multiscreen-preview-7c42.pages.dev/) is a
+public Pages direct upload with indexing discouraged. To refresh it, run
+the following from the repository root with an authorised Wrangler session.
+The separate staging directory keeps preview indexing rules out of production.
+
+```sh
+npm ci
+(cd website && npm ci && SITE_URL='' npm run build)
+preview=$(mktemp -d)
+cp website/dist/*.html website/dist/*.webp website/dist/*.svg website/dist/styles.css "$preview/"
+printf '/*\n  X-Robots-Tag: noindex, nofollow\n' > "$preview/_headers"
+printf 'User-agent: *\nDisallow: /\n' > "$preview/robots.txt"
+npx wrangler pages deploy "$preview" --project-name multiscreen-preview-7c42
+```
