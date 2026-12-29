@@ -47,7 +47,7 @@
   article h1 { font-size: clamp(36px, 6vw, 60px); }
   article h2 { font-size: 26px; margin: 44px 0 0; }
   article a { text-decoration: underline; }
-  pre { overflow-x: auto; padding: 16px; background: #151a19; margin-top: 20px; border-radius: 10px; font-size: 14px; }
+
 
   @media (max-width: 760px) {
     .split { display: block; }
@@ -87,3 +87,24 @@
 
 #cost a { color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 760px) { #cost h2 { margin-bottom: 16px; } }
+
+nav [aria-current], .management a { color: var(--color-primary); }
+.management a { text-decoration: underline; text-underline-offset: 3px; }
+.download { display: grid; justify-items: center; gap: 12px; }
+.download a { text-decoration: none; }
+.download small { color: #acb3b1; text-wrap: balance; font-size: 14px; }
+.guide .download { margin-block: 24px; justify-items: start; }
+.guide strong { color: #fafbfa; font-weight: 550; }
+.guide h2 { scroll-margin-top: 32px; }
+.screenshot { display: block; cursor: zoom-in; border: 1px solid #363c39; border-radius: 12px; overflow: hidden; }
+.screenshot:hover { border-color: var(--color-primary); }
+.guide .screenshot { margin-top: 22px; }
+.management { display: grid; grid-template-columns: 4fr 5fr; gap: 7%; align-items: center; }
+.management h2 { margin-bottom: 22px; }
+.management p + p { margin-top: 16px; }
+@media (max-width: 760px) {
+  .management { grid-template-columns: 1fr; gap: 26px; }
+}
+@media (max-width: 370px) {
+  nav a[href="./#cost"] { display: none; }
+}

@@ -1,6 +1,13 @@
 # Video Sync website
 
-From this directory, run the following with Node.js 22.18+ and Python 3.
+Use Node.js 22.18+ and Python 3. Both download buttons use the same ZIP.
+Set `INSTALLER_URL` to an existing HTTPS download URL, or on an Apple
+silicon Mac run `./tools/bundle-preview.sh` from the repository root first.
+Without a URL, the site build checks the signature of the local app bundle
+and packages it into `dist/Video-Sync-Installer.zip`. For a hosted ZIP on
+another domain, serve it with `Content-Disposition: attachment`.
+
+Run these commands from this directory.
 
 ```sh
 npm ci
@@ -8,8 +15,8 @@ npm run build
 npm run preview
 ```
 
-Open http://127.0.0.1:4173/ and refresh after rebuilding. Publish only
-`dist/` to a static host. Enable compression for HTML, CSS and SVG.
+Open http://127.0.0.1:4173/ and refresh after rebuilding. For Cloudflare Pages, follow the
+[preview deployment steps](../docs/image-releases.md#cloudflare-preview-without-a-custom-domain). Enable compression for HTML, CSS and SVG.
 
 React renders the pages and the customized shadcn/ui Button to HTML at
 build time. Tailwind generates a minified stylesheet. The FAQ uses native
@@ -22,8 +29,11 @@ Update the AUD prices, supplier dates and currency table in `src/costs.tsx`.
 Keep `rateDate` in sync with the [RBA rates](https://www.rba.gov.au/statistics/frequency/exchange-rates.html)
 in foreign currency units per Australian dollar.
 
-- Edit the homepage and setup guide in `src/site.tsx`. Start for free links
-  to the guide until a public installer download is available.
+- Edit the homepage and setup guide in `src/site.tsx`.
+- The eight guide PNGs are 1070 × 800 native installer views rendered with
+  example data. Keep personal paths, credentials and real devices out of
+  replacement screenshots. Check the preview and platform labels when
+  changing the distributed app.
 - Replace the generated forest placeholder in `public/` with two WebP
   versions of the same wide crop. Keep the filenames and dimensions
   (1088 × 204 and 2160 × 405). Each display shows one third of the image.

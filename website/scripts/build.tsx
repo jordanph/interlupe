@@ -1,3 +1,4 @@
+import { installerDownload } from "./download"
 import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { cpSync, rmSync, writeFileSync } from "node:fs"
@@ -12,7 +13,7 @@ const pages: Page[] = [
   },
   {
     file: "setup.html",
-    title: "How to sync Raspberry Pi video players on macOS | Video Sync",
+    title: "Getting started with Raspberry Pi video sync | Video Sync",
     description: "Set up free Video Sync software on your Mac, write a microSD card for each Raspberry Pi and start synchronized HDMI playback over Wi-Fi or Ethernet.",
   },
   ...comparisons.map(item => ({
@@ -29,11 +30,12 @@ if (origin && (origin.protocol !== "https:" || origin.href !== origin.origin + "
 }
 
 cpSync("public", "dist", { recursive: true })
+const download = installerDownload()
 const urls = []
 for (const page of pages) {
   const canonical = origin && new URL(page.file === "index.html" ? "/" : page.file, origin).href
   if (canonical) urls.push(canonical)
-  const html = renderToStaticMarkup(<Site page={page} canonical={canonical} />)
+  const html = renderToStaticMarkup(<Site download={download} page={page} canonical={canonical} />)
   writeFileSync(`dist/${page.file}`, "<!doctype html>" + html)
 }
 

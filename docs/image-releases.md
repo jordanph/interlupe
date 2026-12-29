@@ -107,12 +107,26 @@ The [website preview](https://multiscreen-preview-7c42.pages.dev/) is a
 public Pages direct upload with indexing discouraged. To refresh it, run
 the following from the repository root with an authorised Wrangler session.
 The separate staging directory keeps preview indexing rules out of production.
+The installer ZIP is larger than a Pages asset. For a new preview app,
+package the local build and upload it to R2 first. Use a content-specific
+URL so older pages still download their matching installer. For website-only
+changes, reuse the existing public INSTALLER_URL and skip the upload.
 
 ```sh
 npm ci
-(cd website && npm ci && SITE_URL='' npm run build)
+(cd website && npm ci)
+if [ -z "${INSTALLER_URL:-}" ]; then
+  (cd website && npm run build) || exit 1
+  zip=website/dist/Video-Sync-Installer.zip
+  key="installers/$(shasum -a 256 "$zip" | cut -d' ' -f1)/Video-Sync-Installer.zip"
+  npx wrangler r2 object put "multiscreen-test-images/$key" --remote --file "$zip" \
+    --content-type application/zip --content-disposition attachment || exit 1
+  INSTALLER_URL="https://pub-c76323625f0745b4a48f1136e49e8f73.r2.dev/$key"
+fi
+curl -fsSI "$INSTALLER_URL" || exit 1
+(cd website && SITE_URL='' INSTALLER_URL="$INSTALLER_URL" npm run build) || exit 1
 preview=$(mktemp -d)
-cp website/dist/*.html website/dist/*.webp website/dist/*.svg website/dist/styles.css website/dist/currency.js "$preview/"
+cp website/dist/*.html website/dist/*.webp website/dist/*.png website/dist/*.svg website/dist/styles.css website/dist/currency.js "$preview/"
 printf '/*\n  X-Robots-Tag: noindex, nofollow\n' > "$preview/_headers"
 printf 'User-agent: *\nDisallow: /\n' > "$preview/robots.txt"
 npx wrangler pages deploy "$preview" --project-name multiscreen-preview-7c42
