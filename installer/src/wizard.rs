@@ -199,6 +199,7 @@ impl Wizard {
         };
         wizard.add_player(window, cx);
         wizard.add_player(window, cx);
+        wizard.dashboard.reload_updates();
         wizard
     }
 
@@ -227,7 +228,7 @@ impl Wizard {
     }
 
     pub fn busy(&self) -> bool {
-        self.dialog_open || self.progress.is_some()
+        self.dialog_open || self.progress.is_some() || self.dashboard.updating
     }
 
     fn add_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {

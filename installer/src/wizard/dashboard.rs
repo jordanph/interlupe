@@ -3,6 +3,7 @@ use super::{
     *,
 };
 use crate::installations::{self, Installation};
+use crate::updates;
 use gpui::{Div, FontWeight, Timer, div, img, prelude::*, rgb};
 use gpui_component::{
     Disableable,
@@ -19,7 +20,17 @@ enum Transfer {
     Export,
 }
 
+#[derive(Clone, Copy)]
+enum PendingAction {
+    Now,
+    Schedule,
+    Cancel,
+    Discard,
+}
+
 pub(super) struct Panel {
+    restart_time: Entity<InputState>,
+    pending: BTreeMap<String, (Installation, updates::Pending)>,
     pub open: bool,
     generation: u64,
     items: Vec<Installation>,
@@ -34,7 +45,7 @@ pub(super) struct Panel {
     transfer: Option<Transfer>,
     transferring: bool,
     busy: bool,
-    updating: bool,
+    pub(super) updating: bool,
     package: Option<crate::updates::Package>,
     // Background seeks continue if the user leaves and reopens an installation.
     seeking: std::collections::BTreeSet<String>,
@@ -127,6 +138,23 @@ fn confirmed<'a>(
 }
 
 impl Panel {
+    pub(super) fn reload_updates(&mut self) {
+        self.pending.clear();
+        match installations::list() {
+            Ok(list) => {
+                for item in list {
+                    match updates::Pending::load(&item) {
+                        Ok(Some(p)) => {
+                            self.pending.insert(item.id.clone(), (item, p));
+                        }
+                        Ok(None) => {}
+                        Err(e) => self.message = format!("{} · {e:#}", item.name),
+                    }
+                }
+            }
+            Err(e) => self.message = format!("{e:#}"),
+        }
+    }
     fn agreed(&self, i: usize, session: &str, revision: u64, paused: bool) -> bool {
         confirmed(
             (0..self.items[i].players.len()).map(|j| self.live(i, j)),
@@ -138,6 +166,9 @@ impl Panel {
 
     pub fn new(window: &mut Window, cx: &mut Context<Wizard>) -> Self {
         Self {
+            restart_time: cx
+                .new(|cx| InputState::new(window, cx).placeholder("22:30 or YYYY-MM-DD HH:MM")),
+            pending: BTreeMap::new(),
             open: false,
             generation: 0,
             items: vec![],
@@ -304,6 +335,7 @@ impl Wizard {
         d.transfer = None;
         d.transferring = false;
         d.message.clear();
+        d.reload_updates();
         d.samples.clear();
         d.busy = false;
         d.generation += 1;
@@ -383,6 +415,268 @@ impl Wizard {
         }
         cx.notify();
     }
+    // Run independently of navigation and dashboard polling. A sleeping Mac
+    // must never start a missed installation at an arbitrary later time.
+    pub(super) fn watch_updates(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |wizard, cx| {
+            loop {
+                Timer::after(Duration::from_secs(1)).await;
+                if wizard.update(cx, |w, cx| w.run_due_update(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn run_due_update(&mut self, cx: &mut Context<Self>) {
+        let d = &self.dashboard;
+        if d.busy || d.transferring || self.busy() {
+            return;
+        }
+        let now = chrono::Local::now().timestamp();
+        let Some((id, timing)) = d
+            .pending
+            .iter()
+            .filter(|(id, _)| !d.seeking.contains(*id))
+            .find_map(|(id, (_, p))| {
+                let timing = p.due(now);
+                (timing != updates::Timing::Waiting).then(|| (id.clone(), timing))
+            })
+        else {
+            return;
+        };
+        let d = &mut self.dashboard;
+        if timing == updates::Timing::Missed {
+            if let Some((item, p)) = d.pending.get(&id) {
+                let message = format!(
+                    "{} missed its restart window. The update is still staged. Choose a new time.",
+                    item.name
+                );
+                match p.schedule(item, None) {
+                    Ok(n) => {
+                        d.pending.insert(id, (item.clone(), n));
+                        d.message = message;
+                    }
+                    Err(e) => {
+                        d.pending.remove(&id);
+                        d.message = format!("{e:#}");
+                    }
+                }
+                cx.notify();
+            }
+        } else {
+            self.activate_update(id, true, cx);
+        }
+    }
+
+    fn activate_update(&mut self, id: String, scheduled: bool, cx: &mut Context<Self>) {
+        let d = &mut self.dashboard;
+        if d.updating || d.busy || d.seeking.contains(&id) {
+            return;
+        }
+        let Some((item, job)) = d.pending.get(&id).cloned() else {
+            return;
+        };
+        // Consume the time once, even if preflight fails. Never auto-retry a reboot.
+        let disarmed = match job.schedule(&item, None) {
+            Ok(v) => v,
+            Err(e) => {
+                d.pending.remove(&id);
+                d.message = format!("{e:#}");
+                cx.notify();
+                return;
+            }
+        };
+        d.pending
+            .insert(id.clone(), (item.clone(), disarmed.clone()));
+        d.updating = true;
+        d.message = format!("{} · Checking players…", item.name);
+        cx.notify();
+        let (tx, rx) = async_channel::unbounded();
+        let name = item.name.clone();
+        let version = job.version.clone();
+        let task = cx.background_spawn(async move {
+            let pending = if scheduled { &job } else { &disarmed };
+            updates::activate(&item, pending, move |s| {
+                let _ = tx.try_send(s);
+            })
+        });
+        cx.spawn(async move |wizard, cx| {
+            while let Ok(msg) = rx.recv().await {
+                let _ = wizard.update(cx, |w, cx| {
+                    w.dashboard.message = format!("{name} · {msg}");
+                    cx.notify()
+                });
+            }
+            let result = task.await;
+            let _ = wizard.update(cx, |w, cx| {
+                let d = &mut w.dashboard;
+                d.updating = false;
+                d.message = match result {
+                    Ok(()) => {
+                        d.pending.remove(&id);
+                        format!(
+                            "{name} · All players confirmed {version} and rejoined shared playback."
+                        )
+                    }
+                    Err(e) => format!("{name} · {e:#}"),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn pending_action(
+        &mut self,
+        i: usize,
+        action: PendingAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let d = &mut self.dashboard;
+        let id = d.items[i].id.clone();
+        let Some((item, p)) = d.pending.get(&id).cloned() else {
+            return;
+        };
+        if d.updating || d.busy || d.seeking.contains(&id) {
+            return;
+        }
+        let mut at = None;
+        let (title, detail, button) = match action {
+            PendingAction::Now => (
+                format!("{} now?", p.action()),
+                "Playback will stop and restart in a new session. Keep this Mac connected until all players confirm.",
+                p.action(),
+            ),
+            PendingAction::Schedule => {
+                let input = d.restart_time.read(cx).value();
+                let time = match updates::schedule_time(&input, chrono::Local::now()) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        d.message = e.to_string();
+                        cx.notify();
+                        return;
+                    }
+                };
+                at = Some(time);
+                (
+                    format!("{} on {}?", p.action(), updates::display_time(time)),
+                    "Keep Video Sync Installer open and this Mac awake and connected to the players. A missed time leaves the update staged.",
+                    "Schedule",
+                )
+            }
+            PendingAction::Cancel => (
+                String::from("Cancel scheduled restart?"),
+                "The verified update will stay staged for later.",
+                "Cancel schedule",
+            ),
+            PendingAction::Discard => (
+                String::from("Forget this staged update?"),
+                "Playback will continue on the current release. Staging a new update will replace the inactive files.",
+                "Forget update",
+            ),
+        };
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &title,
+            Some(detail),
+            &["Back", button],
+            cx,
+        );
+        cx.spawn(async move |wizard, cx| {
+            if answer.await.ok() != Some(1) {
+                return;
+            }
+            let _ = wizard.update(cx, |w, cx| {
+                let d = &mut w.dashboard;
+                if d.updating || d.pending.get(&id).is_none_or(|(_, current)| current != &p) {
+                    return;
+                }
+                if matches!(action, PendingAction::Now) {
+                    w.activate_update(id, false, cx);
+                    return;
+                }
+                let result = (|| -> anyhow::Result<()> {
+                    if matches!(action, PendingAction::Discard) {
+                        p.discard()?;
+                        d.pending.remove(&id);
+                    } else {
+                        anyhow::ensure!(
+                            at.is_none_or(|t| t > chrono::Local::now().timestamp()),
+                            "Choose a new future time."
+                        );
+                        let next = p.schedule(&item, at)?;
+                        d.pending.insert(id, (item, next));
+                    }
+                    Ok(())
+                })();
+                d.message = result.err().map(|e| format!("{e:#}")).unwrap_or_default();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn pending_card(&self, i: usize, p: &updates::Pending, cx: &Context<Self>) -> Div {
+        let d = &self.dashboard;
+        let id = &d.items[i].id;
+        let disabled = d.updating || d.busy || d.seeking.contains(id);
+        let action = |name: &'static str, title: &'static str, a: PendingAction| {
+            Button::new(name)
+                .outline()
+                .label(title)
+                .disabled(disabled)
+                .on_click(cx.listener(move |w, _, window, cx| w.pending_action(i, a, window, cx)))
+        };
+        let required = if p.kind == video_sync::ota::Kind::System {
+            "Reboot required"
+        } else {
+            "Playback restart required"
+        };
+        let status = if let Some(at) = p.at {
+            format!(
+                "Scheduled for {}. Keep this app open and the Mac awake and connected.",
+                updates::display_time(at)
+            )
+        } else {
+            "Playback continues until you restart. Enter a local time (24-hour) for the next occurrence, or include a date.".to_owned()
+        };
+        let schedule = if p.at.is_some() {
+            "Change time…"
+        } else {
+            "Schedule…"
+        };
+        card(cx)
+            .gap_3()
+            .child(
+                row()
+                    .flex_wrap()
+                    .child(label(format!("Version {} staged · {required}", p.version)))
+                    .child(div().flex_1())
+                    .child(action("discard-update", "Forget…", PendingAction::Discard).ghost())
+                    .child(action("activate-update", p.action(), PendingAction::Now).primary()),
+            )
+            .child(muted(cx).child(status))
+            .child(
+                row()
+                    .flex_wrap()
+                    .child(div().w(px(235.)).child(Input::new(&d.restart_time)))
+                    .child(action("schedule-update", schedule, PendingAction::Schedule))
+                    .when(p.at.is_some(), |v| {
+                        v.child(
+                            action(
+                                "cancel-update-time",
+                                "Cancel schedule",
+                                PendingAction::Cancel,
+                            )
+                            .ghost(),
+                        )
+                    }),
+            )
+    }
+
     fn software(
         &mut self,
         i: usize,
@@ -403,10 +697,12 @@ impl Wizard {
                 .set_title("Choose signed release.json beside sdcard.img")
                 .add_filter("Signed release", &["json"])
         });
-        let prompt=kind.and_then(|k|package.as_ref().map(|p|{
-            let action=if k==video_sync::ota::Kind::Player{"Restart playback"}else{"Reboot players"};
-            window.prompt(gpui::PromptLevel::Warning,&format!("{action} to install {}?",p.version),Some("Playback continues during transfer. Keep the Mac connected until every player rejoins and playback is verified. Unconfirmed updates roll back."),&["Cancel","Update all"],cx)
-        }));
+        let prompt=kind.zip(package.as_ref()).map(|(kind,p)|{
+            let action=if kind==video_sync::ota::Kind::Player {"restart playback"} else {"reboot the players"};
+            let detail=format!("Transfers are capped at 768 KiB/s. Once verified, choose when to {action} to apply the update.");
+            window.prompt(gpui::PromptLevel::Info, &format!("Stage {} on all players?",p.version),
+                Some(&detail), &["Cancel","Stage update"],cx)
+        });
         d.updating = true;
         d.message.clear();
         cx.notify();
@@ -432,13 +728,10 @@ impl Wizard {
                 }
                 if let Some(k) = kind {
                     let p = package.ok_or_else(|| anyhow::anyhow!("Check for updates first"))?;
-                    crate::updates::install(&item, &p, k, progress)?;
+                    crate::updates::stage(&item, &p, k, progress)?;
                     Ok((
                         None,
-                        format!(
-                            "All players are running {} with synchronized playback.",
-                            p.version
-                        ),
+                        format!("Version {} verified. Choose when to restart.", p.version),
                     ))
                 } else {
                     let p = crate::updates::prepare(file, progress)?;
@@ -460,6 +753,7 @@ impl Wizard {
                     d.updating = false;
                     match result {
                         Ok((package, message)) => {
+                            d.reload_updates();
                             d.package = package;
                             d.message = message;
                         }
@@ -812,72 +1106,80 @@ impl Wizard {
                     "{}   ·   {online} of {total} connected   ·   {:.2} fps",
                     item.network, item.fps
                 )))
-                .child(
-                    card(cx).child(
-                        row()
-                            .flex_wrap()
-                            .child(label("Software"))
-                            .child(div().flex_1())
-                            .child(
-                                Button::new("updates")
-                                    .outline()
-                                    .label(if crate::downloads::configured() {
-                                        "Check for updates"
-                                    } else {
-                                        "Choose signed update…"
-                                    })
-                                    .disabled(d.updating || d.busy || seeking)
-                                    .on_click(cx.listener(move |w, _, win, cx| {
-                                        w.software(i, None, win, cx)
-                                    })),
-                            )
-                            .when_some(d.package.as_ref(), |v, p| {
-                                let player_current = (0..total)
-                                    .all(|j| d.live(i, j).is_some_and(|s| s.version == p.version));
-                                let current = player_current
-                                    && (0..total).all(|j| {
-                                        d.live(i, j).is_some_and(|s| {
-                                            s.system_version.as_ref() == Some(&p.version)
+                .when_some(d.pending.get(&item.id), |v, (_, p)| {
+                    v.child(self.pending_card(i, p, cx))
+                })
+                .when(!d.pending.contains_key(&item.id), |v| {
+                    v.child(
+                        card(cx).child(
+                            row()
+                                .flex_wrap()
+                                .child(label("Software"))
+                                .child(div().flex_1())
+                                .child(
+                                    Button::new("updates")
+                                        .outline()
+                                        .label(if crate::downloads::configured() {
+                                            "Check for updates"
+                                        } else {
+                                            "Choose signed update…"
                                         })
+                                        .disabled(d.updating || d.busy || seeking)
+                                        .on_click(cx.listener(move |w, _, win, cx| {
+                                            w.software(i, None, win, cx)
+                                        })),
+                                )
+                                .when_some(d.package.as_ref(), |v, p| {
+                                    let player_current = (0..total).all(|j| {
+                                        d.live(i, j).is_some_and(|s| s.version == p.version)
                                     });
-                                v.child(muted(cx).child(if current {
-                                    format!("{} · Up to date", p.version)
-                                } else {
-                                    format!("Version {}", p.version)
-                                }))
-                                .when(!current, |v| {
-                                    v.child(
-                                        Button::new("install-player")
-                                            .outline()
-                                            .label("Update player app")
-                                            .disabled(player_current || disabled || online != total)
-                                            .on_click(cx.listener(move |w, _, win, cx| {
-                                                w.software(
-                                                    i,
-                                                    Some(video_sync::ota::Kind::Player),
-                                                    win,
-                                                    cx,
+                                    let current = player_current
+                                        && (0..total).all(|j| {
+                                            d.live(i, j).is_some_and(|s| {
+                                                s.system_version.as_ref() == Some(&p.version)
+                                            })
+                                        });
+                                    v.child(muted(cx).child(if current {
+                                        format!("{} · Up to date", p.version)
+                                    } else {
+                                        format!("Version {}", p.version)
+                                    }))
+                                    .when(!current, |v| {
+                                        v.child(
+                                            Button::new("install-player")
+                                                .outline()
+                                                .label("Stage player app")
+                                                .disabled(
+                                                    player_current || disabled || online != total,
                                                 )
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("install-system")
-                                            .primary()
-                                            .label("Update system")
-                                            .disabled(disabled || online != total)
-                                            .on_click(cx.listener(move |w, _, win, cx| {
-                                                w.software(
-                                                    i,
-                                                    Some(video_sync::ota::Kind::System),
-                                                    win,
-                                                    cx,
-                                                )
-                                            })),
-                                    )
-                                })
-                            }),
-                    ),
-                )
+                                                .on_click(cx.listener(move |w, _, win, cx| {
+                                                    w.software(
+                                                        i,
+                                                        Some(video_sync::ota::Kind::Player),
+                                                        win,
+                                                        cx,
+                                                    )
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("install-system")
+                                                .primary()
+                                                .label("Stage system")
+                                                .disabled(disabled || online != total)
+                                                .on_click(cx.listener(move |w, _, win, cx| {
+                                                    w.software(
+                                                        i,
+                                                        Some(video_sync::ota::Kind::System),
+                                                        win,
+                                                        cx,
+                                                    )
+                                                })),
+                                        )
+                                    })
+                                }),
+                        ),
+                    )
+                })
                 .when(d.manage && !d.updating, |v| {
                     v.child(
                         card(cx)
@@ -1189,7 +1491,13 @@ impl Wizard {
         let online = (0..item.players.len())
             .filter(|j| d.live(i, *j).is_some())
             .count();
-        let status = if online > 0 {
+        let status = if let Some((_, p)) = d.pending.get(&item.id) {
+            if let Some(at) = p.at {
+                format!("{} · {}", p.action(), updates::display_time(at))
+            } else {
+                format!("{} staged", p.version)
+            }
+        } else if online > 0 {
             format!("{online} connected")
         } else if item.seen > 0 {
             format!(
@@ -1241,6 +1549,8 @@ impl Wizard {
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 let d = &mut w.dashboard;
                                 d.selected = Some(i);
+                                d.restart_time
+                                    .update(cx, |input, cx| input.set_value("", window, cx));
                                 d.message.clear();
                                 d.expanded = None;
                                 let name = d.items[i].name.clone();

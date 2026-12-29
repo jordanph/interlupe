@@ -138,6 +138,20 @@ pub struct Info {
 fn response(key: &str, q: &Request, body: &str) -> Result<String> {
     sign(key, &("ota-response", q, body))
 }
+// Pace inside each 4 MiB protocol block. Sleeping between whole blocks
+// would still saturate the Pi's radio and starve coordinator heartbeats.
+// Start each interval afresh so a stalled socket never earns a burst.
+const RATE: u64 = 768 * 1024;
+fn send_payload(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    for packet in bytes.chunks(8192) {
+        let start = Instant::now();
+        out.write_all(packet)?;
+        let interval = Duration::from_secs_f64(packet.len() as f64 / RATE as f64);
+        thread::sleep(interval.saturating_sub(start.elapsed()));
+    }
+    Ok(())
+}
+
 pub fn request(host: &str, node: &str, key: &str, id: &str, op: Op, bytes: &[u8]) -> Result<Info> {
     let addr = host
         .to_socket_addrs()?
@@ -159,7 +173,7 @@ pub fn request(host: &str, node: &str, key: &str, id: &str, op: Op, bytes: &[u8]
         op,
     };
     write_message(io.get_mut(), &(&q, sign(key, &("ota", &q))?))?;
-    io.get_mut().write_all(bytes)?;
+    send_payload(io.get_mut(), bytes)?;
     let (body, tag): (String, String) = read_message(&mut io)?;
     verify(key, &("ota-response", &q, &body), &tag)?;
     let result: Result<Info, String> = serde_json::from_str(&body)?;
@@ -603,6 +617,15 @@ mod tests {
         rand::SystemRandom,
         signature::{Ed25519KeyPair, KeyPair},
     };
+    #[test]
+    fn payload_pacing_limits_bursts_and_preserves_tail() {
+        let bytes = vec![7; RATE as usize / 10 + 1];
+        let mut out = Vec::new();
+        let start = Instant::now();
+        send_payload(&mut out, &bytes).unwrap();
+        assert!(start.elapsed() >= Duration::from_millis(99));
+        assert_eq!(out, bytes);
+    }
     #[test]
     fn version_order_distinguishes_overlay_from_base() {
         assert!(eligible(Kind::System, "1.4.0", "1.4.0", "1.2.0").unwrap());

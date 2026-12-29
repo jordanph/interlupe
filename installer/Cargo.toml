@@ -1,12 +1,13 @@
 [package]
 name = "video-sync-installer"
-version = "0.2.0"
+version = "0.2.2"
 edition = "2024"
 description = "Prepare SD card images for video-sync players"
 publish = false
 
 [dependencies]
 anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 flate2 = "1"
 hex = "0.4"
 libc = "0.2"

@@ -175,6 +175,7 @@ impl Installation {
     }
     pub fn forget(&self) -> Result<()> {
         let path = self.path()?;
+        crate::updates::Pending::forget_installation(self)?;
         if let Err(e) = passwords::delete_generic_password(SERVICE, &self.id)
             && e.code() != -25300
         {

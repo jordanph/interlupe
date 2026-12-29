@@ -71,6 +71,7 @@ fn load() -> Result<Option<(Draft, provision::Batch)>> {
 impl Wizard {
     pub fn startup(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut wizard = Self::new(window, cx);
+        wizard.watch_updates(cx);
         match load() {
             Ok(None) => {}
             Err(e) => wizard.error = Some(format!("Could not resume writing cards. {e:#}")),

@@ -1,6 +1,7 @@
 # Updating a Zero 2 W installation
 
-Use Installer 0.2.0 or newer. Reflash older cards once using **Edit or reflash**
+Use Installer 0.2.2 or newer for throttled transfers and scheduled restarts.
+Existing A/B cards work with this installer. Reflash single-slot cards once using **Edit or reflash**
 with the original clips available. Back up the installation first. The base
 image contains no installation credentials or video. Select it in the installer
 and provision a separate card for each player.
@@ -12,15 +13,49 @@ Select `release.json` beside its uncompressed `sdcard.img`. Keep the Mac on
 the installation LAN through confirmation. TCP 9402 and 9403 must be
 reachable. Offline players without dashboard credentials require a reflash.
 
-* **Update player app** sends only the application. Use it for releases
+## Stage the update
+
+The installer transfers to one Pi at a time, pacing writes in 8 KiB pieces
+at up to 768 KiB/s to leave space for synchronization traffic. Before each
+4 MiB block it checks for shared playback and clock updates within the last
+half second on every player. If the checks fail, the transfer pauses while the
+players recover. Allow at least
+six minutes per Pi for a full system update, plus verification. The duration
+depends on Wi-Fi conditions and SD performance. Each Pi verifies its update
+before the installer saves the pending restart. Playback continues on the
+current version during staging.
+
+* **Stage player app** sends only the application. Use it for releases
   compatible with the installed libraries and launcher. The service restarts
   without rebooting Linux. The signed binary is verified again at startup
   and copied to root-owned tmpfs. The data partition remains mounted noexec.
-* **Update system** sends the complete 256 MiB root filesystem including
+* **Stage system** sends the complete 256 MiB root filesystem including
   the app, libraries, GStreamer, services and modules. Each Pi reboots. The
   initial firmware, kernel, DTBs and recovery environment stay fixed. A
   different boot fingerprint or signing key requires a reflash. A rebuilt
   kernel can change this fingerprint even at the same source revision.
+
+## Choose when to restart
+
+After verification, choose **Restart playback** for the player app or
+**Reboot players** for the full system. You can also leave the update staged
+indefinitely, close the installer and return to the dashboard on the same Mac.
+The inactive files remain on each Pi. An ordinary power cycle before activation
+continues to use the current version.
+
+For a one-time restart, enter the next local occurrence of a 24-hour time
+such as `22:30`, or a specific date and time such as `2027-01-15 22:30`.
+Choose **Schedule** and check the date and UTC offset in the confirmation.
+The Mac saves that instant. Ambiguous or nonexistent local times during
+daylight-saving changes are rejected. **Change time** and **Cancel schedule**
+leave the update staged. **Forget** removes the local activation record.
+
+Keep the installer open and the Mac awake, connected and able to access
+Keychain for the scheduled minute and through confirmation. You can navigate
+away from the installation in the app. The Mac checks shared playback and
+readiness again. If it misses the selected minute, the installer leaves the
+update pending for a new time. A restart does not run later on wake.
+The saved schedule is local to this Mac and is excluded from exports.
 
 Both operations interrupt playback at activation. Playback restarts in a new
 session. The prior playhead, pause and mute state are not restored. Traffic
