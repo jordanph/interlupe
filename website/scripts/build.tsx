@@ -8,7 +8,7 @@ const pages: Page[] = [
   {
     file: "index.html",
     title: "Video Sync | Free Raspberry Pi video synchronization software",
-    description: "Sync 1080p H.264 MP4 loops across up to 16 screens with free Mac software and Raspberry Pi Zero 2 W players. See the parts list and cost per screen.",
+    description: "Sync 1080p H.264 MP4 loops across up to 16 screens with free Mac software and Raspberry Pi Zero 2 W players. See the board price and setup guide.",
   },
   {
     file: "setup.html",

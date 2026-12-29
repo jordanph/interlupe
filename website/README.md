@@ -13,9 +13,16 @@ Open http://127.0.0.1:4173/ and refresh after rebuilding. Publish only
 
 React renders the pages and the customized shadcn/ui Button to HTML at
 build time. Tailwind generates a minified stylesheet. The FAQ uses native
-HTML disclosure controls. The browser runs no JavaScript.
+HTML disclosure controls. Only pages with prices load `public/currency.js`.
+It suggests a currency from the browser locale’s region and lets visitors
+choose another. No location or rate service is called. Unsupported regions
+and browsers without JavaScript get Australian prices.
 
-- Edit the homepage and setup guide in `src/site.tsx`. Get started links
+Update the AUD prices, supplier dates and currency table in `src/costs.tsx`.
+Keep `rateDate` in sync with the [RBA rates](https://www.rba.gov.au/statistics/frequency/exchange-rates.html)
+in foreign currency units per Australian dollar.
+
+- Edit the homepage and setup guide in `src/site.tsx`. Start for free links
   to the guide until a public installer download is available.
 - Replace the generated forest placeholder in `public/` with two WebP
   versions of the same wide crop. Keep the filenames and dimensions

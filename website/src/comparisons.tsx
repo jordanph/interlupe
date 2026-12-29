@@ -8,7 +8,7 @@ export const comparisons = [
     note: <LupaCosts />,
     name: "Lūpa",
     title: "Lūpa alternative for Raspberry Pi | Video Sync vs Lūpa",
-    description: "Compare Lūpa’s USB media players with free Video Sync software for Raspberry Pi. Compare Australian prices for one, two or four screens.",
+    description: "Compare Lūpa’s USB media players with free Video Sync software for Raspberry Pi. Compare hardware prices for one, two or four screens.",
     summary: "USB media players or Raspberry Pis with microSD cards?",
     intro: "Lūpa is a dedicated media player. You bring a USB drive with your video and choose a port for looping or synchronized playback. Video Sync is free software for a Raspberry Pi you supply. You prepare the video and player together on a microSD card.",
     rows: [
@@ -112,7 +112,7 @@ export function ComparisonPage({ item }: { item: Comparison }) {
       <h2>{item.heading}</h2><p>{item.example}</p>
       <h2>Which should you choose?</h2><p>{item.choice}</p>
       <h2>What does Video Sync cost?</h2>
-      <p>The software is free with no per-screen fees. For each display, supply a Raspberry Pi, microSD card, HDMI cable and power. The <a href="./#cost">Zero 2 W parts list</a> covers 1080p H.264 MP4 playback at 30 fps. You’ll need a Mac and card reader for setup, plus a local network to sync multiple screens.</p>
+      <p>The software is free with no per-screen fees. For each display, supply a <a href="./#cost">Raspberry Pi Zero 2 W</a>, microSD card, mini HDMI to HDMI cable and micro USB power supply. You’ll need a Mac and card reader for setup, plus a local network to sync multiple screens.</p>
       <p><a href="./#requirements">Check the requirements</a> or <a href="setup.html">set up your first player</a>.</p>
     </article>
     <CompareLinks current={item} />

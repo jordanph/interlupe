@@ -1,32 +1,69 @@
 import React from "react"
 
-const parts = [
-  { name: "Raspberry Pi Zero 2 W", cents: 2850, slug: "raspberry-pi-zero-2-w-wireless" },
-  { name: "16 GB microSD card", cents: 2011, slug: "sd-microsd-memory-card-16gb-class-10" },
-  { name: "Mini HDMI to HDMI cable", cents: 1036, slug: "mini-hdmi-to-hdmi-cable" },
-  { name: "12.5 W micro USB power supply", cents: 1379, slug: "official-raspberry-pi-12-5w-micro-usb-power-supply" },
+const board = 28.50
+const lupa = 329
+const supplier = "https://core-electronics.com.au/raspberry-pi-zero-2-w-wireless.html"
+
+// Foreign currency units per AUD, Reserve Bank of Australia.
+const rateDate = "29 December 2026"
+const currencies: [string, number, string][] = [
+  ["AUD", 1, "AU"],
+  ["CAD", 0.9350, "CA"],
+  ["CHF", 0.5634, "CH LI"],
+  ["CNY", 4.3448, "CN"],
+  ["EUR", 0.6104, "AD AT BE BG CY DE EE ES FI FR GR HR IE IT LT LU LV MC ME MT NL PT SI SK SM VA XK"],
+  ["GBP", 0.5093, "GB GG IM JE"],
+  ["HKD", 5.1032, "HK"],
+  ["IDR", 12034, "ID"],
+  ["INR", 61.02, "IN"],
+  ["JPY", 105.87, "JP"],
+  ["KRW", 865.44, "KR"],
+  ["MYR", 2.7108, "MY"],
+  ["NZD", 1.2112, "NZ"],
+  ["PGK", 2.9444, "PG"],
+  ["PHP", 41.92, "PH"],
+  ["SGD", 0.8468, "SG"],
+  ["THB", 22.18, "TH"],
+  ["TWD", 21.54, "TW"],
+  ["USD", 0.6510, "US PR GU VI AS MP EC SV PA"],
+  ["VND", 16897, "VN"],
 ]
-const pi = parts.reduce((sum, part) => sum + part.cents, 0)
-const lupa = 32900
-const aud = (cents: number) => "A$" + (cents / 100).toFixed(2)
-const checked = "13 December 2026"
+
+function Price({ amount }: { amount: number }) {
+  return <span data-aud={amount}>A${amount.toFixed(2)}</span>
+}
+
+function Currency() {
+  return <>
+    <label hidden id="currency-label" className="text-sm">Currency
+      <select id="currency" className="ml-2 rounded-md border border-white/30 px-2 py-1">
+        {currencies.map(([code, rate, regions]) =>
+          <option key={code} value={code} data-rate={rate} data-regions={regions}>{code}</option>
+        )}
+      </select>
+    </label>
+    <script defer src="currency.js" />
+  </>
+}
+
+function Rates() {
+  return <>Estimates use <a href="https://www.rba.gov.au/statistics/frequency/exchange-rates.html">RBA exchange rates</a> from {rateDate}. Local prices may vary.</>
+}
 
 export function HardwareCosts() {
   return <section id="cost" className="split">
     <div>
-      <h2>1080p on a budget</h2>
-      <p className="text-primary text-4xl font-semibold tracking-tight">{aud(pi)}</p>
-      <p className="mb-6">Parts for one Wi-Fi player</p>
+      <h2 className="mb-5">Video Sync is free</h2>
+      <p className="mb-6 max-w-xs">No subscription or per-screen fees. You supply the hardware.</p>
     </div>
     <div>
-      <p>The <a href="https://www.raspberrypi.com/products/raspberry-pi-zero-2-w/">Raspberry Pi Zero 2 W</a> has built-in Wi-Fi and hardware decoding for H.264. With Video Sync, it can loop a 1080p MP4 at 30 fps on each screen. Reuse a suitable card, cable and power supply and you only need the {aud(parts[0].cents)} board.</p>
-      <ul className="my-5">
-        {parts.map(part => <li key={part.slug} className="flex justify-between gap-4 py-2">
-          <a href={`https://core-electronics.com.au/${part.slug}.html`}>{part.name}</a>
-          <span className="tabular-nums">{aud(part.cents)}</span>
-        </li>)}
-      </ul>
-      <p className="text-sm">Core Electronics prices on {checked}, including GST. Shipping, displays, cases and setup equipment cost extra. The board and cable had lead times, with a limit of one board per customer.</p>
+      <h3>Raspberry Pi Zero 2 W</h3>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mb-4">
+        <span aria-live="polite" className="text-primary text-4xl font-semibold tracking-tight"><Price amount={board} /></span>
+        <Currency />
+      </div>
+      <p>Buy one board per screen. You’ll also need a micro USB power supply, a microSD card and a mini HDMI to HDMI cable for each one.</p>
+      <p className="text-sm mt-4">Board only, including GST, from <a href={supplier}>Core Electronics</a> on 13 December 2026. <Rates /></p>
       <a className="inline-block mt-5" href="video-sync-vs-lupa.html#prices">Compare costs for one, two or four screens</a>
     </div>
   </section>
@@ -34,15 +71,16 @@ export function HardwareCosts() {
 
 export function LupaCosts() {
   return <>
-    <h2 id="prices">How much does each setup cost?</h2>
-    <p>Compare the <a href="./#cost">Zero 2 W parts list</a> with a <a href="https://lupaplayer.com/pages/buy-lupa">ready-made Lūpa player</a>. Both include power and HDMI cables. The Pi total includes a microSD card. Lūpa includes an Ethernet cable and needs a separate USB drive for your video.</p>
-    <table>
-      <caption className="sr-only">Estimated hardware costs in Australian dollars</caption>
-      <thead><tr><th scope="col">Screens</th><th scope="col">Lūpa</th><th scope="col">Video Sync on Zero 2 W</th></tr></thead>
+    <h2 id="prices">What does the hardware cost?</h2>
+    <p>Video Sync is free. The <a href="./#cost">Zero 2 W price</a> covers the board alone. Add a micro USB power supply, microSD card and mini HDMI to HDMI cable per screen. The <a href="https://lupaplayer.com/pages/buy-lupa">Lūpa player</a> includes power, HDMI and Ethernet cables. You supply a USB drive.</p>
+    <div className="mt-5"><Currency /></div>
+    <table className="mt-3">
+      <caption className="sr-only">Estimated hardware prices</caption>
+      <thead><tr><th scope="col">Screens</th><th scope="col">Lūpa player</th><th scope="col">Zero 2 W board only</th></tr></thead>
       <tbody>{[1, 2, 4].map(n =>
-        <tr key={n}><th scope="row">{n}</th><td>{aud(lupa * n)}</td><td>{aud(pi * n)}</td></tr>
+        <tr key={n}><th scope="row">{n}</th><td><Price amount={lupa * n} /></td><td><Price amount={board * n} /></td></tr>
       )}</tbody>
     </table>
-    <p className="text-sm">Australian list prices including GST on {checked}. Estimates multiply single-unit prices and exclude delivery, displays, network equipment, setup time, a Mac and card reader, optional Pi cases and Lūpa USB drives. The Pi supplier limited boards to one per customer, so check availability before budgeting for multiple screens.</p>
+    <p className="text-sm">Australian unit prices on 13 December 2026 include GST and exclude delivery. Check supplier limits for multiple boards. <Rates /></p>
   </>
 }

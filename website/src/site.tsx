@@ -35,9 +35,9 @@ function Home() {
   return <>
     <div className="hero">
       <h1>Multiple screens.<br /><em>One timeline.</em></h1>
-      <p>Sync up to 16 screens for free from your Mac.<br className="hidden sm:block" /> Loop a 1080p H.264 MP4 on each Raspberry Pi Zero 2 W.</p>
+      <p>Video Sync is free software for keeping up to 16 screens in sync.<br className="hidden sm:block" /> Bring one Raspberry Pi Zero 2 W per screen and install from your Mac.</p>
       <div className="flex justify-center gap-3">
-        <Button asChild><a href="setup.html">Get started <ArrowRight /></a></Button>
+        <Button asChild><a href="setup.html">Start for free <ArrowRight /></a></Button>
         <Button asChild variant="outline"><a href="#how">How it works <ArrowDown /></a></Button>
       </div>
     </div>
@@ -57,7 +57,7 @@ function Home() {
       <dl>
         <dt>Free software for up to 16 screens</dt><dd>No subscription or per-screen fee. If you already have the hardware, you can get started for free.</dd>
         <dt>Setup</dt><dd>A Mac with Video Sync Installer and a microSD card reader.</dd>
-        <dt>Per screen</dt><dd>A Raspberry Pi Zero 2 W, power supply, microSD card and mini HDMI to HDMI cable.</dd>
+        <dt>Per screen</dt><dd>A Raspberry Pi Zero 2 W, micro USB power supply, microSD card and mini HDMI to HDMI cable.</dd>
         <dt>Network</dt><dd>For multiple players, choose private Wi-Fi without a router, an existing 2.4 GHz WPA2 Personal network or Ethernet. The Zero 2 W needs a USB adapter for Ethernet.</dd>
         <dt>Video</dt><dd>H.264 MP4 up to 1920 × 1080 at a constant 23.976, 24, 25, 29.97 or 30 fps. Use 8-bit 4:2:0, disable B-frames and start with a keyframe at zero. Include a keyframe at least every two seconds. All clips need the same frame rate and frame count.</dd>
       </dl>
@@ -75,7 +75,7 @@ function Home() {
 function Guide() {
   return <article>
     <h1>Set up Video Sync</h1>
-    <p>Start with a Mac, your clips and one Raspberry Pi Zero 2 W per screen. Check the <a href="./#requirements">hardware and video requirements</a> before preparing your cards.</p>
+    <p>Use the free Video Sync Installer on your Mac to write your video and the player software to a microSD card. You’ll need one Raspberry Pi Zero 2 W per screen. Check the <a href="./#requirements">hardware and video requirements</a> before preparing your cards.</p>
     <h2>1. Open the installer</h2>
     <p>Launch Video Sync Installer on your Mac. If you’re building from source, install Rust, Xcode Command Line Tools and Docker, then run these commands from the project root.</p>
     <pre><code>{`make boot-image       # Zero 2 W

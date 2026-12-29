@@ -112,7 +112,7 @@ The separate staging directory keeps preview indexing rules out of production.
 npm ci
 (cd website && npm ci && SITE_URL='' npm run build)
 preview=$(mktemp -d)
-cp website/dist/*.html website/dist/*.webp website/dist/*.svg website/dist/styles.css "$preview/"
+cp website/dist/*.html website/dist/*.webp website/dist/*.svg website/dist/styles.css website/dist/currency.js "$preview/"
 printf '/*\n  X-Robots-Tag: noindex, nofollow\n' > "$preview/_headers"
 printf 'User-agent: *\nDisallow: /\n' > "$preview/robots.txt"
 npx wrangler pages deploy "$preview" --project-name multiscreen-preview-7c42
