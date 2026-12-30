@@ -1,8 +1,9 @@
 # interlupe website
 
 Use Node.js 22.18+ and Python 3. All installer links use the same ZIP.
-Set `INSTALLER_URL` to an existing HTTPS download URL, or on an Apple
-silicon Mac run `./tools/bundle-preview.sh` from the repository root first.
+For the hosted preview, set `INSTALLER_URL` to the full ZIP URL under
+`https://downloads.interlupe.com/installers/<sha256>/interlupe.zip`.
+To package a local download on an Apple silicon Mac, run `./tools/bundle-preview.sh` from the repository root first.
 Without a URL, the site build checks the signature of the local app bundle
 and packages it into `dist/interlupe.zip`. For a hosted ZIP on
 another domain, serve it with `Content-Disposition: attachment`.
@@ -17,7 +18,7 @@ npm run preview
 ```
 
 Open http://127.0.0.1:4173/ and refresh after rebuilding. For Cloudflare Pages, follow the
-[preview deployment steps](../docs/image-releases.md#cloudflare-preview-without-a-custom-domain). Enable compression for HTML, CSS and SVG.
+[preview deployment steps](../docs/image-releases.md#cloudflare-preview-on-interlupecom). Enable compression for HTML, CSS and SVG.
 
 React renders the pages and the customized shadcn/ui Button to HTML at
 build time. Tailwind generates a minified stylesheet. The FAQ uses native

@@ -94,16 +94,16 @@ same version. Clearing the entire cache resets that history. A signed manifest
 has no expiry, so an offline client cannot establish freshness. Plan signing
 key rotation with an installer update before changing the production key.
 
-## Cloudflare preview without a custom domain
+## Cloudflare preview on interlupe.com
 
 Run `./tools/bundle-preview.sh` from the repository root on macOS to rebuild
 the local installer with automatic downloads. It uses the public test key
-and the [signed test manifest](https://pub-c76323625f0745b4a48f1136e49e8f73.r2.dev/images/stable.json)
+and the [signed test manifest](https://downloads.interlupe.com/images/stable.json)
 in the `multiscreen-test-images` R2 bucket. Opening Output downloads the
-Zero 2 W image or reuses the verified cache. Keep the test key and rate-limited
-development endpoint separate from production releases.
+Zero 2 W image or reuses the verified cache. Keep the test key and
+preview bucket separate from production releases.
 
-The [website preview](https://multiscreen-preview-7c42.pages.dev/) is a
+The [website preview](https://interlupe.com/) is a
 public Pages direct upload with indexing discouraged. To refresh it, run
 the following from the repository root with an authorised Wrangler session.
 The separate staging directory keeps preview indexing rules out of production.
@@ -121,7 +121,7 @@ if [ -z "${INSTALLER_URL:-}" ]; then
   key="installers/$(shasum -a 256 "$zip" | cut -d' ' -f1)/interlupe.zip"
   npx wrangler r2 object put "multiscreen-test-images/$key" --remote --file "$zip" \
     --content-type application/zip --content-disposition attachment || exit 1
-  INSTALLER_URL="https://pub-c76323625f0745b4a48f1136e49e8f73.r2.dev/$key"
+  INSTALLER_URL="https://downloads.interlupe.com/$key"
 fi
 curl -fsSI "$INSTALLER_URL" || exit 1
 (cd website && SITE_URL='' INSTALLER_URL="$INSTALLER_URL" npm run build) || exit 1

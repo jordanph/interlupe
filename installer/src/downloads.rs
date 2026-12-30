@@ -434,6 +434,24 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "downloads the signed Zero 2 W image from the configured release host"]
+    fn live_player_download() -> Result<()> {
+        let cache = tempfile::tempdir()?;
+        let store = Store {
+            root: cache.path().to_owned(),
+            url: URL
+                .context("Missing image URL")?
+                .trim_end_matches('/')
+                .to_owned(),
+            key: hex::decode(KEY.context("Missing image public key")?)?,
+        };
+        let selection = store.select(&[Board::Zero2w], &drop)?;
+        assert!(selection.warning.is_none());
+        assert!(selection.sources.contains_key(&Board::Zero2w));
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "requires VIDEO_SYNC_TEST_RELEASE pointing at packaged images"]
     fn signed_zero2w_release() -> Result<()> {
         let source = PathBuf::from(std::env::var("VIDEO_SYNC_TEST_RELEASE")?).canonicalize()?;

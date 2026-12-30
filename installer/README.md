@@ -2,6 +2,13 @@
 
 The macOS app writes SD cards directly or saves one image file per player from a single Raspberry Pi Zero 2 W Buildroot image.
 
+## App icon
+
+The website and Mac app share the green loop in `website/public/icon.svg`.
+After changing the SVG, run `swift dev/app-icon.swift` from the repository root
+on macOS, then `swift dev/error-cards.swift` to refresh the Pi splash.
+Rebuild the app to include the new icon at all Dock and Finder sizes.
+
 ## Build and run
 
 The installer is a native macOS app built with GPUI. Install Rust and the Xcode command line tools to build it. The macOS bundle supplies the tools needed to validate videos and export SD card images without Homebrew.
