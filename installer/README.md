@@ -1,4 +1,4 @@
-# Video Sync Installer
+# interlupe
 
 The macOS app writes SD cards directly or saves one image file per player from a single Raspberry Pi Zero 2 W Buildroot image.
 
@@ -17,7 +17,7 @@ Run the development app or build a locally signed macOS bundle from the reposito
 ```sh
 cargo run --locked --manifest-path installer/Cargo.toml
 ./installer/bundle.sh
-open 'installer/target/release/bundle/Video Sync Installer.app'
+open 'installer/target/release/bundle/interlupe.app'
 ```
 
 The bundle includes `ffprobe` for H.264 MP4 validation and `mke2fs`, `debugfs`, and `e2fsck` for building and checking the ext4 data partition. The first bundle build downloads pinned FFmpeg and e2fsprogs source archives. The bundle includes the archives, license texts, and build scripts under `Contents/Resources`. For `cargo run` and the export tests below, use `brew install ffmpeg e2fsprogs` or put the tools on PATH. VoiceOver support in the installer currently covers the native file dialogs.
@@ -56,7 +56,7 @@ This mode saves no complete `.img` files. Allow temporary space on the Mac for o
 
 ### If macOS denies disk access
 
-Administrator approval and Full Disk Access are separate. If macOS denies direct card access, the installer offers **Open Settings** and reveals the running app in Finder. In **System Settings → Privacy & Security → Full Disk Access**, enable **Video Sync Installer**. Use **+** to add the app if needed. This permission covers files across the Mac. You can revoke it after writing, or choose **Save image files** instead.
+Administrator approval and Full Disk Access are separate. If macOS denies direct card access, the installer offers **Open Settings** and reveals the running app in Finder. In **System Settings → Privacy & Security → Full Disk Access**, enable **interlupe**. Use **+** to add the app if needed. This permission covers files across the Mac. You can revoke it after writing, or choose **Save image files** instead.
 
 When access is denied, the installer saves the prepared set in an encrypted file with its key in macOS Keychain. Check the prompt for confirmation before quitting. Reopening returns you to **Write** with the same player selected, network credentials intact and verified cards marked complete. Keep the original videos and base image available. The installer rescans removable disks. Check the destination and confirm the write again. If you stayed in the app, select **Refresh** first.
 
@@ -157,7 +157,7 @@ Use **Manage** to rename or forget an installation locally. Keep a backup
 before forgetting it. Forgetting removes local credentials and previews.
 It does not revoke copies.
 
-Installation records live under `~/Library/Application Support/Video Sync/Installations`.
+To keep saved setups available after the rename, interlupe still reads and writes installation records under `~/Library/Application Support/Video Sync/Installations`.
 The management key and private Wi-Fi key are stored in Keychain. Protect
 all provisioned images and SD cards as credentials. Use a trusted LAN.
 Management requests and replies use HMAC-SHA256 and fresh challenges.

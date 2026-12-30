@@ -117,7 +117,7 @@ impl Wizard {
                     div()
                         .text_base()
                         .font_weight(FontWeight::BOLD)
-                        .child("Video Sync Installer"),
+                        .child(crate::TITLE),
                 ),
             )
             .child(

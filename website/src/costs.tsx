@@ -83,7 +83,7 @@ export function HardwareCosts() {
 export function LupaCosts() {
   return <>
     <h2 id="prices">What does the hardware cost?</h2>
-    <p>The <a href="https://lupaplayer.com/pages/buy-lupa">Lūpa player</a> includes power, HDMI and Ethernet cables. You supply a USB drive. Video Sync is free. Its column shows the <a href="./#cost">Raspberry Pi Zero 2 W board</a> alone, assuming you already have a microSD card, power supply and HDMI cable for each screen.</p>
+    <p>The <a href="https://lupaplayer.com/pages/buy-lupa">Lūpa player</a> includes power, HDMI and Ethernet cables. You supply a USB drive. interlupe is free. Its column shows the <a href="./#cost">Raspberry Pi Zero 2 W board</a> alone, assuming you already have a microSD card, power supply and HDMI cable for each screen.</p>
     <div className="mt-5"><Currency /></div>
     <table className="mt-3">
       <caption className="sr-only">Estimated hardware prices</caption>

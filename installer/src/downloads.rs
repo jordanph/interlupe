@@ -72,7 +72,7 @@ fn verify(bytes: &[u8], key: &[u8]) -> Result<Manifest> {
             && release.provisioning_version == 1
             && Version::parse(&release.min_installer_version)?
                 <= Version::parse(env!("CARGO_PKG_VERSION"))?,
-        "Update Video Sync Installer to use this software"
+        "Update interlupe to use this software"
     );
     for board in Board::ALL {
         let asset = release

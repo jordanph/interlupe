@@ -12,7 +12,7 @@ use gpui::{
 };
 use gpui_component::Root;
 
-const TITLE: &str = "Video Sync Installer";
+const TITLE: &str = "interlupe";
 
 actions!(installer, [Quit]);
 
@@ -40,7 +40,7 @@ fn main() {
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         cx.set_menus(vec![Menu {
             name: TITLE.into(),
-            items: vec![MenuItem::action("Quit Video Sync Installer", Quit)],
+            items: vec![MenuItem::action("Quit interlupe", Quit)],
         }]);
         let bounds = Bounds::centered(None, size(px(1070.), px(800.)), cx);
         cx.open_window(
@@ -68,7 +68,7 @@ fn main() {
                 cx.new(|cx| Root::new(wizard, window, cx))
             },
         )
-        .expect("open Video Sync Installer window");
+        .expect("open interlupe window");
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit();

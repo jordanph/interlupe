@@ -1,11 +1,11 @@
-# Video Sync
+# interlupe
 
-Video Sync plays looping videos across Raspberry Pi displays. Each player
+interlupe plays looping videos across Raspberry Pi displays. Each player
 decodes its own file and shares timing over the local network. A single player
 can run offline. In a two-player set, one player can start on its own and the
 second joins the running timeline.
 
-To keep the cost per screen low, Video Sync targets the **Raspberry Pi Zero 2 W**.
+To keep the cost per screen low, interlupe targets the **Raspberry Pi Zero 2 W**.
 Its built-in Wi-Fi lets players sync without extra network hardware.
 
 ## Prepare a set of displays
@@ -22,7 +22,7 @@ Its built-in Wi-Fi lets players sync without extra network hardware.
    Give every video the same frame rate and frame count. For HDMI sound, include one
    mono or stereo AAC or MP3 track. Each Pi plays its own soundtrack.
    For a single sound source, export the other videos without audio.
-3. In Video Sync Installer, assign each player a name and video.
+3. In interlupe, assign each player a name and video.
    Configure the network, then choose direct card writing or image export.
    A download-enabled build fetches and verifies the software
    and saves it for offline use. Development builds can use local images.
@@ -45,7 +45,7 @@ Run these commands from the repository root.
 ```sh
 make boot-image
 ./installer/bundle.sh
-open 'installer/target/release/bundle/Video Sync Installer.app'
+open 'installer/target/release/bundle/interlupe.app'
 ```
 
 Keep `artifacts/boot-image/sdcard.img` and its matching

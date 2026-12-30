@@ -28,7 +28,7 @@ def render(args):
     files = {}
     for role in roles:
         files[f"video-sync-{role}.service"] = f"""[Unit]
-Description=Video Sync {role}
+Description=interlupe {role}
 Wants=network.target
 After=network.target
 StartLimitIntervalSec=0

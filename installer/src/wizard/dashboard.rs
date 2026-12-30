@@ -563,7 +563,7 @@ impl Wizard {
                 at = Some(time);
                 (
                     format!("{} on {}?", p.action(), updates::display_time(time)),
-                    "Keep Video Sync Installer open and this Mac awake and connected to the players. A missed time leaves the update staged.",
+                    "Keep interlupe open and this Mac awake and connected to the players. A missed time leaves the update staged.",
                     "Schedule",
                 )
             }
@@ -958,7 +958,7 @@ impl Wizard {
         };
         let dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
-            .add_filter("Video Sync installation", &["vsync"]);
+            .add_filter("interlupe installation", &["vsync"]);
         let generation = d.generation;
         d.transferring = true;
         d.message.clear();

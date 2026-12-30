@@ -9,15 +9,15 @@ import { comparisons } from "../src/comparisons"
 const pages: Page[] = [
   {
     file: "index.html",
-    title: "Video Sync | Free Raspberry Pi video synchronization software",
+    title: "interlupe | Free Raspberry Pi video synchronization software",
     description: "Sync 1080p H.264 MP4 loops across up to 16 screens with free Mac software and Raspberry Pi Zero 2 W players. See hardware costs and setup guide.",
   },
   {
     file: "setup.html",
-    title: "Getting started with Raspberry Pi video sync | Video Sync",
-    description: "Set up free Video Sync software on your Mac, write a microSD card for each Raspberry Pi and start synchronized HDMI playback over Wi-Fi or Ethernet.",
+    title: "Getting started with Raspberry Pi video sync | interlupe",
+    description: "Set up free interlupe software on your Mac, write a microSD card for each Raspberry Pi and start synchronized HDMI playback over Wi-Fi or Ethernet.",
   },
-  ...topics.map(([topic, title, description]) => ({ file: topic + ".html", title: title + " | Video Sync", description, topic })),
+  ...topics.map(([topic, title, description]) => ({ file: topic + ".html", title: title + " | interlupe", description, topic })),
   ...comparisons.map(item => ({
     file: `video-sync-vs-${item.slug}.html`,
     title: item.title,

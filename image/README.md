@@ -96,7 +96,7 @@ appearing. Use [Live monitor](../docs/developer-mode.md) when available.
 | Can’t play the video | Validate the original clip and recreate the affected card. |
 | Can’t start HDMI output | Check the cable, TV input and display mode. |
 
-Regenerate the bundled cards on macOS with `swift dev/error-cards.swift`.
+Regenerate the boot splash and bundled cards on macOS with `swift dev/error-cards.swift`.
 Deploy the complete image so the launcher, framebuffer permissions, artwork
 and player are updated together.
 
@@ -145,7 +145,7 @@ ssh player@NODE_IP 'gst-inspect-1.0 v4l2h264dec && gst-inspect-1.0 kmssink'
 ssh player@NODE_IP 'cat /run/video-sync/health.jsonl'
 ```
 
-Look for the Video Sync splash followed by fullscreen video through
+Look for the interlupe splash followed by fullscreen video through
 several loops. Power-cycle with the card provisioned and check when
 the splash appears, whether HDMI blanks during the transition, and
 whether playback returns. On existing Wi-Fi, check the HDMI error after sustained Wi-Fi loss,

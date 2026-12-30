@@ -3,7 +3,7 @@ import { existsSync, rmSync } from "node:fs"
 
 // Static hosts with file size limits can serve the ZIP from object storage.
 export function installerDownload() {
-  const filename = "Video-Sync-Installer.zip"
+  const filename = "interlupe.zip"
   const output = `dist/${filename}`
   rmSync(output, { force: true })
   if (process.env.INSTALLER_URL) {
@@ -11,7 +11,7 @@ export function installerDownload() {
     if (url.protocol !== "https:") throw new Error("INSTALLER_URL must use HTTPS")
     return url.href
   }
-  const bundle = "../installer/target/release/bundle/Video Sync Installer.app"
+  const bundle = "../installer/target/release/bundle/interlupe.app"
   if (process.platform === "darwin" && existsSync(bundle)) {
     execFileSync("codesign", ["--verify", "--deep", "--strict", bundle])
     execFileSync("ditto", ["-c", "-k", "--keepParent", "--norsrc", bundle, output])

@@ -3,6 +3,6 @@
     <key>CFBundleIdentifier</key>
     <string>local.videosync.capture</string>
     <key>NSCameraUsageDescription</key>
-    <string>Capture video from RØDE HDMI adapters for Video Sync hardware tests.</string>
+    <string>Capture video from RØDE HDMI adapters for interlupe hardware tests.</string>
 </dict>
 </plist>

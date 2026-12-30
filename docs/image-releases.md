@@ -117,8 +117,8 @@ npm ci
 (cd website && npm ci)
 if [ -z "${INSTALLER_URL:-}" ]; then
   (cd website && npm run build) || exit 1
-  zip=website/dist/Video-Sync-Installer.zip
-  key="installers/$(shasum -a 256 "$zip" | cut -d' ' -f1)/Video-Sync-Installer.zip"
+  zip=website/dist/interlupe.zip
+  key="installers/$(shasum -a 256 "$zip" | cut -d' ' -f1)/interlupe.zip"
   npx wrangler r2 object put "multiscreen-test-images/$key" --remote --file "$zip" \
     --content-type application/zip --content-disposition attachment || exit 1
   INSTALLER_URL="https://pub-c76323625f0745b4a48f1136e49e8f73.r2.dev/$key"

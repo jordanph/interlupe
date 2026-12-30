@@ -711,9 +711,9 @@ pub fn export(
     }
     checksums.sync_all()?;
     let directory = if batch.editing {
-        destination.join(format!("video-sync-{suffix}-{}", new_suffix()))
+        destination.join(format!("interlupe-{suffix}-{}", new_suffix()))
     } else {
-        destination.join(format!("video-sync-{suffix}"))
+        destination.join(format!("interlupe-{suffix}"))
     };
     ensure!(!directory.exists(), "export folder already exists");
     fs::rename(staging.path(), &directory).context("publish the completed images")?;

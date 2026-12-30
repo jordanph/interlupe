@@ -1,6 +1,6 @@
 # Restoring Raspberry Pi 4 Model B support
 
-Video Sync targets the Zero 2 W to keep hardware costs low for each screen.
+interlupe targets the Zero 2 W to keep hardware costs low for each screen.
 The previous Pi 4 image shared the ARMv7 hard-float player and H.264 media
 contract. Physical validation was still pending when support was removed.
 

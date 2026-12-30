@@ -643,7 +643,7 @@ impl Wizard {
                 "{status}\n\n{}",
                 concat!(
                     "Administrator approval and Full Disk Access are separate. ",
-                    "In Privacy & Security → Full Disk Access, enable Video Sync Installer. ",
+                    "In Privacy & Security → Full Disk Access, enable interlupe. ",
                     "If it’s missing, use + to add the app shown in Finder. ",
                     "This grants broad access to files on your Mac.\n\n",
                     "You can also save image files without this permission."
@@ -989,7 +989,7 @@ mod diagnostic_tests {
     #[test]
     fn diagnostic_is_available_in_sources_and_resolves_inside_the_bundle() {
         assert!(diagnostic_path(Path::new("target/release/installer")).is_file());
-        let app = Path::new("/Applications/Video Sync Installer.app/Contents");
+        let app = Path::new("/Applications/interlupe.app/Contents");
         assert_eq!(
             diagnostic_path(&app.join("MacOS/video-sync-installer")),
             app.join("Resources").join(DIAGNOSTIC)

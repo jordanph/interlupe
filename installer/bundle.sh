@@ -16,7 +16,7 @@ staging=$(mktemp -d "$bundle_dir/.installer.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
 trap 'exit 1' HUP INT TERM
 
-name='Video Sync Installer'
+name='interlupe'
 bundle="$staging/$name.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$staging/Installer.iconset"
 cp target/release/video-sync-installer "$bundle/Contents/MacOS/"

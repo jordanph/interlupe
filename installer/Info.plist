@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Video Sync Installer</string>
-    <key>CFBundleDisplayName</key><string>Video Sync Installer</string>
+    <key>CFBundleName</key><string>interlupe</string>
+    <key>CFBundleDisplayName</key><string>interlupe</string>
     <key>CFBundleIdentifier</key><string>com.videosync.sd-installer</string>
     <key>CFBundleExecutable</key><string>video-sync-installer</string>
     <key>CFBundlePackageType</key><string>APPL</string>
@@ -13,7 +13,7 @@
     <key>NSLocationUsageDescription</key><string>Allow the installer to read nearby network names. The installer does not request your coordinates.</string>
     <key>NSLocationWhenInUseUsageDescription</key><string>Allow the installer to read nearby network names. The installer does not request your coordinates.</string>
     <key>NSRemovableVolumesUsageDescription</key><string>Write and verify the selected player image on your SD card.</string>
-    <key>NSLocalNetworkUsageDescription</key><string>Connect to saved Video Sync players to check health and control playback.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Connect to saved interlupe players to check health and control playback.</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>

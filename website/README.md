@@ -1,10 +1,10 @@
-# Video Sync website
+# interlupe website
 
 Use Node.js 22.18+ and Python 3. All installer links use the same ZIP.
 Set `INSTALLER_URL` to an existing HTTPS download URL, or on an Apple
 silicon Mac run `./tools/bundle-preview.sh` from the repository root first.
 Without a URL, the site build checks the signature of the local app bundle
-and packages it into `dist/Video-Sync-Installer.zip`. For a hosted ZIP on
+and packages it into `dist/interlupe.zip`. For a hosted ZIP on
 another domain, serve it with `Content-Disposition: attachment`.
 
 Run these commands from this directory.
@@ -31,7 +31,7 @@ Keep `rateDate` in sync with the [RBA rates](https://www.rba.gov.au/statistics/f
 in foreign currency units per Australian dollar.
 
 - Edit the homepage and setup guide in `src/site.tsx`.
-- The eight guide PNGs are 1070 × 800 native installer views rendered with
+- The eight guide PNGs are 1070 × 800 installer illustrations with a recreated sidebar and
   example data. Keep personal paths, credentials and real devices out of
   replacement screenshots. Check the preview and platform labels when
   changing the distributed app.

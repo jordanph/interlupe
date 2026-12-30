@@ -93,9 +93,9 @@ function DownloadButton({ download }: { download: string }) {
 function Guide({ download }: { download: string }) {
   return <article className="guide">
     <h1>Getting started</h1>
-    <p>Use Video Sync Installer to prepare one microSD card for each Raspberry Pi Zero 2 W. Have your videos and a card reader handy. <a href="./#requirements">Check the requirements</a>.</p>
+    <p>Use interlupe to prepare one microSD card for each Raspberry Pi Zero 2 W. Have your videos and a card reader handy. <a href="./#requirements">Check the requirements</a>.</p>
     <DownloadButton download={download} />
-    <p>Unzip the download, move Video Sync Installer to Applications and open it. macOS may block this preview because Apple hasn’t notarised it.</p>
+    <p>Unzip the download, move interlupe to Applications and open it. macOS may block this preview because Apple hasn’t notarised it.</p>
     <p className="text-sm">This example uses two screens. The screenshots show simulated cards, player status and updates. Select any screenshot to enlarge it.</p>
 
     <h2>1. Assign a video to each screen</h2>
@@ -137,7 +137,7 @@ export function Site({ page, canonical, download }: { page: Page, canonical?: st
   const software = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
-    name: "Video Sync",
+    name: "interlupe",
     description,
     url: canonical,
     applicationCategory: "MultimediaApplication",
@@ -159,12 +159,12 @@ export function Site({ page, canonical, download }: { page: Page, canonical?: st
         <meta property="og:image" content={new URL("forest-2160.webp", canonical).href} />
       </>}
       {home && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(software) }} />}
-      <link rel="icon" href="icon.svg" />
+      <link rel="icon" href="icon.svg?loop" />
       <link rel="stylesheet" href="styles.css" />
     </head>
     <body>
       <header>
-        <a className="brand" href="./"><img src="icon.svg" alt="" width="36" height="36" />Video Sync</a>
+        <a className="brand" href="./"><img src="icon.svg?loop" alt="" width="36" height="36" />interlupe</a>
         <nav>
           <a href="./#features">Features</a>
           <a href="./#cost">Hardware &amp; cost</a>
@@ -175,7 +175,7 @@ export function Site({ page, canonical, download }: { page: Page, canonical?: st
       </header>
       <main>{item ? <ComparisonPage item={item} /> : page.topic ? <HelpPage topic={page.topic} /> : home ? <Home download={download} /> : <Guide download={download} />}</main>
       <footer>
-        <a href="./">Video Sync</a>
+        <a href="./">interlupe</a>
         <a href="setup.html">Getting started</a>
         <a href="video.html">Video settings</a>
         <a href="help.html">Help</a>
