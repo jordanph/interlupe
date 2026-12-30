@@ -90,6 +90,8 @@ iconutil -c icns "$staging/Installer.iconset" -o "$bundle/Contents/Resources/Ins
 plutil -lint "$bundle/Contents/Info.plist" >/dev/null
 if [ "$#" -eq 1 ]; then
     sh ./notarize.sh "$bundle"
+    ./dmg.sh "$staging"
+    mv -f "$staging/interlupe.dmg" "$bundle_dir/interlupe.dmg"
     mv -f "$staging/interlupe.zip" "$bundle_dir/interlupe.zip"
 else
     for tool in ffprobe mke2fs debugfs e2fsck; do

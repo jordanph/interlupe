@@ -95,7 +95,7 @@ function Guide({ download }: { download: string }) {
     <h1>Getting started</h1>
     <p>Use interlupe to prepare one microSD card for each Raspberry Pi Zero 2 W. Have your videos and a card reader handy. <a href="./#requirements">Check the requirements</a>.</p>
     <DownloadButton download={download} />
-    <p>Unzip the download, move interlupe to Applications and open it.</p>
+    <p>Open <strong>interlupe.dmg</strong> and drag interlupe onto the <strong>Applications</strong> folder. Once it finishes copying, eject the disk image and open interlupe from Applications.</p>
     <p className="text-sm">This example uses two screens. The screenshots show simulated cards, player status and updates. Select any screenshot to enlarge it.</p>
 
     <h2>1. Assign a video to each screen</h2>

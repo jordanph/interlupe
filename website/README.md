@@ -1,11 +1,11 @@
 # interlupe website
 
-Use Node.js 22.18+ and Python 3. All installer links use the same ZIP.
-For the hosted preview, set `INSTALLER_URL` to the full ZIP URL under
-`https://downloads.interlupe.com/installers/<sha256>/interlupe.zip`.
-To package a local download on an Apple silicon Mac, run `./tools/bundle-preview.sh` from the repository root first.
-Without a URL, the site build checks the signature of the local app bundle
-and packages it into `dist/interlupe.zip`. For a hosted ZIP on
+Use Node.js 22.18+ and Python 3. All installer links use the same DMG.
+For the hosted preview, set `INSTALLER_URL` to the full DMG URL under
+`https://downloads.interlupe.com/installers/<sha256>/interlupe.dmg`.
+To package a local download on an Apple silicon Mac, run `./tools/bundle-preview.sh --notarize` from the repository root first.
+Without a URL, the site build checks the signature and ticket of the local disk image
+and copies it to `dist/interlupe.dmg`. For a hosted DMG on
 another domain, serve it with `Content-Disposition: attachment`.
 
 Run these commands from this directory.

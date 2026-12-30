@@ -29,6 +29,10 @@ open 'installer/target/release/bundle/interlupe.app'
 
 ### Signed Mac downloads
 
+Install `uv` on the build Mac. The disk image script uses it to run
+dmgbuild 2.0.0 with Python 3.11 so the background appears on macOS Tahoe.
+Check the mounted window in Finder before publishing.
+
 For the current preview feed and public test key, run this from the repository root.
 
 ```sh
@@ -50,8 +54,11 @@ the profile name. Keep secrets in Keychain.
 The script signs the four helpers and app with hardened runtime and secure
 timestamps, submits a ZIP to Apple, waits for acceptance, and staples the
 ticket to the app. It extracts a fresh ZIP and checks the signature, ticket
-and Gatekeeper assessment. After a successful run, distribute
-`installer/target/release/notarized/interlupe.zip`. The stapled app is beside it.
+and Gatekeeper assessment. It then builds a Finder window with an Applications
+shortcut, signs and notarizes the DMG, staples it and verifies the mounted app.
+Distribute `installer/target/release/notarized/interlupe.dmg`. The stapled app
+and ZIP remain beside it. To repackage the existing notarized app after a
+layout change, run `./installer/dmg.sh` from the repository root.
 A failed run can leave a previous release in that directory. Verify the printed
 SHA-256 before uploading. Test the download on a clean Mac before release.
 

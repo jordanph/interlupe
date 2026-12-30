@@ -53,7 +53,7 @@ test signs it with an ephemeral test key. See the [test command](../installer/RE
 
    Replace the example domain and set `PUBLIC_KEY_HEX` first. Without these
    settings, development builds offer local image selection. See the [Mac signing setup](../installer/README.md#signed-mac-downloads)
-   for the required Keychain credentials and ZIP verification.
+   for the required Keychain credentials and DMG verification.
 
 ## Build, test, then promote
 
@@ -106,8 +106,8 @@ The [website preview](https://interlupe.com/) is a
 public Pages direct upload with indexing discouraged. To refresh it, run
 the following from the repository root with an authorised Wrangler session.
 The separate staging directory keeps preview indexing rules out of production.
-The installer ZIP is larger than a Pages asset. For a new preview app,
-build and upload the notarized ZIP to R2 first. Use a content-specific
+The installer DMG is larger than a Pages asset. For a new preview app,
+build and upload the notarized DMG to R2 first. Use a content-specific
 URL so older pages still download their matching installer. For website-only
 changes, reuse the existing public INSTALLER_URL and skip the upload.
 
@@ -116,10 +116,10 @@ npm ci
 (cd website && npm ci)
 if [ -z "${INSTALLER_URL:-}" ]; then
   ./tools/bundle-preview.sh --notarize || exit 1
-  zip=installer/target/release/notarized/interlupe.zip
-  key="installers/$(shasum -a 256 "$zip" | cut -d' ' -f1)/interlupe.zip"
-  npx wrangler r2 object put "multiscreen-test-images/$key" --remote --file "$zip" \
-    --content-type application/zip --content-disposition attachment || exit 1
+  dmg=installer/target/release/notarized/interlupe.dmg
+  key="installers/$(shasum -a 256 "$dmg" | cut -d' ' -f1)/interlupe.dmg"
+  npx wrangler r2 object put "multiscreen-test-images/$key" --remote --file "$dmg" \
+    --content-type application/x-apple-diskimage --content-disposition attachment || exit 1
   INSTALLER_URL="https://downloads.interlupe.com/$key"
 fi
 curl -fsSI "$INSTALLER_URL" || exit 1
