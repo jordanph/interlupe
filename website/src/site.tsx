@@ -86,7 +86,7 @@ function Home({ download }: { download: string }) {
 function DownloadButton({ download }: { download: string }) {
   return <div className="download">
     <Button asChild><a href={download} download><Download />Download for Mac</a></Button>
-    <small>Free preview for Apple silicon Macs · Not notarised by Apple</small>
+    <small>Free preview for Apple silicon Macs</small>
   </div>
 }
 
@@ -95,7 +95,7 @@ function Guide({ download }: { download: string }) {
     <h1>Getting started</h1>
     <p>Use interlupe to prepare one microSD card for each Raspberry Pi Zero 2 W. Have your videos and a card reader handy. <a href="./#requirements">Check the requirements</a>.</p>
     <DownloadButton download={download} />
-    <p>Unzip the download, move interlupe to Applications and open it. macOS may block this preview because Apple hasn’t notarised it.</p>
+    <p>Unzip the download, move interlupe to Applications and open it.</p>
     <p className="text-sm">This example uses two screens. The screenshots show simulated cards, player status and updates. Select any screenshot to enlarge it.</p>
 
     <h2>1. Assign a video to each screen</h2>

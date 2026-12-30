@@ -48,13 +48,12 @@ test signs it with an ephemeral test key. See the [test command](../installer/RE
 
    ```sh
    VIDEO_SYNC_IMAGE_URL=https://downloads.example.com/images \
-   VIDEO_SYNC_IMAGE_PUBLIC_KEY="$PUBLIC_KEY_HEX" ./installer/bundle.sh
+   VIDEO_SYNC_IMAGE_PUBLIC_KEY="$PUBLIC_KEY_HEX" ./installer/bundle.sh --notarize
    ```
 
    Replace the example domain and set `PUBLIC_KEY_HEX` first. Without these
-   settings, development builds offer local image selection. The bundle script
-   signs locally. Handle Developer ID signing and notarization separately for
-   public Mac distribution.
+   settings, development builds offer local image selection. See the [Mac signing setup](../installer/README.md#signed-mac-downloads)
+   for the required Keychain credentials and ZIP verification.
 
 ## Build, test, then promote
 
@@ -108,7 +107,7 @@ public Pages direct upload with indexing discouraged. To refresh it, run
 the following from the repository root with an authorised Wrangler session.
 The separate staging directory keeps preview indexing rules out of production.
 The installer ZIP is larger than a Pages asset. For a new preview app,
-package the local build and upload it to R2 first. Use a content-specific
+build and upload the notarized ZIP to R2 first. Use a content-specific
 URL so older pages still download their matching installer. For website-only
 changes, reuse the existing public INSTALLER_URL and skip the upload.
 
@@ -116,8 +115,8 @@ changes, reuse the existing public INSTALLER_URL and skip the upload.
 npm ci
 (cd website && npm ci)
 if [ -z "${INSTALLER_URL:-}" ]; then
-  (cd website && npm run build) || exit 1
-  zip=website/dist/interlupe.zip
+  ./tools/bundle-preview.sh --notarize || exit 1
+  zip=installer/target/release/notarized/interlupe.zip
   key="installers/$(shasum -a 256 "$zip" | cut -d' ' -f1)/interlupe.zip"
   npx wrangler r2 object put "multiscreen-test-images/$key" --remote --file "$zip" \
     --content-type application/zip --content-disposition attachment || exit 1

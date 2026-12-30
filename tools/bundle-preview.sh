@@ -4,4 +4,4 @@ set -eu
 cd "$(dirname "$0")/.."
 export VIDEO_SYNC_IMAGE_URL=https://downloads.interlupe.com/images
 export VIDEO_SYNC_IMAGE_PUBLIC_KEY=72081e97e824d89d0bf4772b7007f53c02bd1ddc33f86287c6d3772d96fbfca4
-exec ./installer/bundle.sh
+exec ./installer/bundle.sh "$@"

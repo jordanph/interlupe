@@ -7,10 +7,16 @@ if [ "$(uname -s)" != Darwin ]; then
     exit 1
 fi
 
+bundle_dir=target/release/bundle
+case "$#:${1:-}" in
+    0:) ;;
+    1:--notarize) bundle_dir=target/release/notarized ;;
+    *) echo "Usage: $0 [--notarize]" >&2; exit 2 ;;
+esac
+
 cargo build --locked --release --target-dir target
 package_id=$(cargo pkgid --locked)
 version=${package_id##*@}
-bundle_dir=target/release/bundle
 mkdir -p "$bundle_dir"
 staging=$(mktemp -d "$bundle_dir/.installer.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
@@ -67,10 +73,6 @@ e2fsprogs_resources="$bundle/Contents/Resources/E2fsprogs"
 mkdir -p "$e2fsprogs_resources"
 cp "$e2fsprogs_archive" build-e2fsprogs.sh "$e2fsprogs_source/NOTICE" "$e2fsprogs_resources/"
 
-for tool in ffprobe mke2fs debugfs e2fsck; do
-    codesign --force --sign - "$bundle/Contents/MacOS/$tool"
-done
-
 cp Info.plist "$bundle/Contents/Info.plist"
 for key in CFBundleShortVersionString CFBundleVersion; do
     plutil -replace "$key" -string "$version" "$bundle/Contents/Info.plist"
@@ -86,8 +88,16 @@ done
 
 iconutil -c icns "$staging/Installer.iconset" -o "$bundle/Contents/Resources/Installer.icns"
 plutil -lint "$bundle/Contents/Info.plist" >/dev/null
-codesign --force --sign - "$bundle"
-codesign --verify --deep --strict "$bundle"
+if [ "$#" -eq 1 ]; then
+    sh ./notarize.sh "$bundle"
+    mv -f "$staging/interlupe.zip" "$bundle_dir/interlupe.zip"
+else
+    for tool in ffprobe mke2fs debugfs e2fsck; do
+        codesign --force --sign - "$bundle/Contents/MacOS/$tool"
+    done
+    codesign --force --sign - "$bundle"
+    codesign --verify --deep --strict "$bundle"
+fi
 
 destination="$bundle_dir/$name.app"
 rm -rf "$destination"

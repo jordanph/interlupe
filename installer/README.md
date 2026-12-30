@@ -27,6 +27,36 @@ cargo run --locked --manifest-path installer/Cargo.toml
 open 'installer/target/release/bundle/interlupe.app'
 ```
 
+### Signed Mac downloads
+
+For the current preview feed and public test key, run this from the repository root.
+
+```sh
+./tools/bundle-preview.sh --notarize
+```
+
+For production, [configure the production image URL and public key](../docs/image-releases.md#configure-production-once)
+and use `./installer/bundle.sh --notarize`. Omit the flag for local ad hoc builds.
+
+The Mac needs Xcode, a Developer ID Application identity with its private key
+in Keychain, and a validated notarytool profile. To configure a new Mac, run
+`security find-identity -v -p codesigning` and
+`xcrun notarytool store-credentials interlupe`. Enter credentials at the prompts.
+The scripts automatically select a single valid Developer ID Application certificate.
+If you have several, export `MAC_SIGN_IDENTITY` with the desired certificate's
+fingerprint from `security find-identity`. Set `MAC_NOTARY_PROFILE` to override
+the profile name. Keep secrets in Keychain.
+
+The script signs the four helpers and app with hardened runtime and secure
+timestamps, submits a ZIP to Apple, waits for acceptance, and staples the
+ticket to the app. It extracts a fresh ZIP and checks the signature, ticket
+and Gatekeeper assessment. After a successful run, distribute
+`installer/target/release/notarized/interlupe.zip`. The stapled app is beside it.
+A failed run can leave a previous release in that directory. Verify the printed
+SHA-256 before uploading. Test the download on a clean Mac before release.
+
+### Bundle contents
+
 The bundle includes `ffprobe` for H.264 MP4 validation and `mke2fs`, `debugfs`, and `e2fsck` for building and checking the ext4 data partition. The first bundle build downloads pinned FFmpeg and e2fsprogs source archives. The bundle includes the archives, license texts, and build scripts under `Contents/Resources`. For `cargo run` and the export tests below, use `brew install ffmpeg e2fsprogs` or put the tools on PATH. VoiceOver support in the installer currently covers the native file dialogs.
 
 To exercise offline, private Wi-Fi, existing Wi-Fi and Ethernet exports, rebuild the base, generate the test videos with `make fixtures`, then run from the repository root.
