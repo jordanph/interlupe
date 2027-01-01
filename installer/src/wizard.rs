@@ -21,7 +21,12 @@ use crate::{
     provision::{self, Clip, ExportRequest, ExportResult, Network, Player, Wifi},
 };
 
-const MAX_PLAYERS: usize = 16;
+fn default_player_name(index: usize) -> String {
+    match b"abcdefghijklmnopqrstuvwxyz".get(index) {
+        Some(&letter) => format!("video-{}", char::from(letter)),
+        None => format!("video-{}", index + 1),
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
@@ -232,10 +237,7 @@ impl Wizard {
     }
 
     fn add_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.players.len() == MAX_PLAYERS {
-            return;
-        }
-        let name = format!("video-{}", (b'a' + self.players.len() as u8) as char);
+        let name = default_player_name(self.players.len());
         self.players.push(PlayerDraft {
             id: self.next_id,
             name: Self::input(window, cx, |input| {

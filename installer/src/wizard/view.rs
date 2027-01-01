@@ -204,7 +204,7 @@ impl Wizard {
                         Button::new("add-player")
                             .outline()
                             .label("Add player")
-                            .disabled(self.busy() || count == MAX_PLAYERS)
+                            .disabled(self.busy())
                             .on_click(
                                 cx.listener(|wizard, _, window, cx| wizard.add_player(window, cx)),
                             ),

@@ -5,7 +5,9 @@ umask 077
 read -r rank count group country key < /data/private-wifi
 # The data partition is writable. Never source its contents as shell code.
 printf '%s\n' "$rank $count $group $country $key" |
-    grep -Eq '^([1-9]|1[0-6]) ([2-9]|1[0-6]) [0-9a-f]{12} [A-Z]{2} [0-9a-f]{64}$'
+    grep -Eq '^[1-9][0-9]{0,2} [1-9][0-9]{0,2} [0-9a-f]{12} [A-Z]{2} [0-9a-f]{64}$'
+# Management DHCP starts at 10.42.0.200.
+[ "$count" -ge 2 ] && [ "$count" -lt 200 ] || exit 1
 [ "$rank" -le "$count" ]
 prefix="vs-$group-"
 dir=/run/private-wifi
@@ -50,7 +52,7 @@ scan() {
     awk -v prefix="$prefix" -v me="$rank" -v limit="$count" -v skip="$1" '
         $1 == "SSID:" && NF == 2 && index($2, prefix) == 1 {
             id = substr($2, length(prefix)+1)
-            if (id ~ /^[1-9][0-9]?$/ && id+0 <= limit && id != me && id != skip &&
+            if (id ~ /^[1-9][0-9]*$/ && id+0 <= limit && id != me && id != skip &&
                 (!best || id+0 < best)) best = id+0
         }
         END { print best+0 }

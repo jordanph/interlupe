@@ -19,8 +19,8 @@ visible() {
 iw() {
     if [ "$*" = "dev wlan0 scan dump" ]; then
         echo "  SSID: vs-ffffffffffff-1"
-        echo "  SSID: vs-0123456789ab-17"
-        for peer in 4 3 2 1; do
+        echo "  SSID: vs-0123456789ab-200"
+        for peer in 17 4 3 2 1; do
             if visible "$peer"; then echo "  SSID: vs-0123456789ab-$peer"; fi
         done
     fi
@@ -70,11 +70,11 @@ class PrivateWifi(unittest.TestCase):
         for name in ("ap", "client"):
             (self.root / str(rank) / name).unlink(missing_ok=True)
 
-    def start(self, rank, peers=(1, 2, 3, 4)):
+    def start(self, rank, peers=(1, 2, 3, 4), count=4):
         path = self.root / str(rank)
         path.mkdir(exist_ok=True)
         self.visibility(rank, peers)
-        (path / "config").write_text(f"{rank} 4 0123456789ab AU {'a'*64}\n")
+        (path / "config").write_text(f"{rank} {count} 0123456789ab AU {'a'*64}\n")
         script = SCRIPT.replace("/data/private-wifi", "config").replace("/run/private-wifi", "run")
         self.processes[rank] = subprocess.Popen(
             ["sh", "-c", RADIO + script], cwd=path, env={"PATH": "/usr/bin:/bin"}
@@ -98,6 +98,12 @@ class PrivateWifi(unittest.TestCase):
                 pass
             time.sleep(0.02)
         self.fail(f"expected host {host} with clients {clients}")
+
+    def test_seventeenth_player_can_host(self):
+        self.start(17, count=17)
+        self.expect(17)
+        self.start(1, peers=(17,), count=17)
+        self.expect(17, 1)
 
     def test_cold_start_host_loss_and_return(self):
         self.start(1)

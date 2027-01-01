@@ -86,7 +86,9 @@ impl Installation {
                 && self.frames > 0
                 && self.fps > 0.
                 && self.fps <= 120.
-                && (1..=16).contains(&self.players.len())
+                && !self.players.is_empty()
+                && (!self.private
+                    || self.players.len() <= crate::provision::PRIVATE_PLAYER_ADDRESSES)
                 && self
                     .players
                     .iter()

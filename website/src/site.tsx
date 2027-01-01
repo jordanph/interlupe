@@ -19,7 +19,7 @@ const steps = [
 function Home({ download }: { download: string }) {
   return <>
     <div className="hero">
-      <h1>Free video sync<br /><em>for up to 16 screens.</em></h1>
+      <h1>Free video sync<br /><em>across screens.</em></h1>
       <p>Loop a film on one screen or keep several in sync.<br />
         You supply <a className="underline underline-offset-4 hover:text-primary" href="#cost">one Raspberry Pi Zero 2 W per screen and accessories</a>.<br />
         <a className="underline underline-offset-4 hover:text-primary" href={repository}>Open source on GitHub</a>. No subscriptions or per-screen fees.</p>

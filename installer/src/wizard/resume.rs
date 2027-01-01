@@ -41,8 +41,7 @@ fn decode(bytes: &mut [u8], password: &str) -> Result<(Draft, provision::Batch)>
         serde_json::from_slice(installations::unseal(bytes, password)?)?;
     let count = batch.images.len();
     ensure!(
-        (1..=MAX_PLAYERS).contains(&count)
-            && draft.active < count
+        draft.active < count
             && draft
                 .confirmed
                 .iter()

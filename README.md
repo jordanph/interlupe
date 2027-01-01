@@ -5,7 +5,7 @@
 <h1 align="center">interlupe</h1>
 
 <p align="center">
-  Loop video on one screen or keep up to 16 screens in sync.<br>
+  Loop video on one screen or keep multiple screens in sync.<br>
   Free and open-source software for Raspberry Pi Zero 2 W.
 </p>
 

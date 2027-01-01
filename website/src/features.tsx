@@ -11,7 +11,7 @@ export function Features() {
       </div>
       <div>
         <img src="sync.webp" width="1080" height="720" alt="Gallery concept with orange ink spanning three panels" />
-        <h2>Up to 16 screens.<br/><em>All in sync.</em></h2>
+        <h2>Multiple screens.<br/><em>All in sync.</em></h2>
         <p>Show a different scene on each screen or <a href="video.html#panorama">split a panorama</a> into matching clips. The players stay in sync over Wi-Fi or Ethernet.</p>
       </div>
     </div>

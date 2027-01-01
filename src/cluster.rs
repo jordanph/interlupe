@@ -668,9 +668,8 @@ impl Cluster {
             }
         }
         ensure!(
-            config.peers.len() <= 16
-                && config.peers.values().collect::<BTreeSet<_>>().len() == config.peers.len(),
-            "cluster requires at most 16 unique peer addresses"
+            config.peers.values().collect::<BTreeSet<_>>().len() == config.peers.len(),
+            "cluster requires unique peer addresses"
         );
         let local = config
             .peers

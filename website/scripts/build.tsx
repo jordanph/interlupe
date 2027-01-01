@@ -10,7 +10,7 @@ const pages: Page[] = [
   {
     file: "index.html",
     title: "interlupe | Free Raspberry Pi video synchronization software",
-    description: "Sync 1080p H.264 MP4 loops across up to 16 screens with free Mac software and Raspberry Pi Zero 2 W players. See hardware costs and setup guide.",
+    description: "Sync 1080p H.264 MP4 loops across multiple screens with free Mac software and Raspberry Pi Zero 2 W players. See hardware costs and setup guide.",
   },
   {
     file: "setup.html",

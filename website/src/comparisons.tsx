@@ -49,7 +49,7 @@ export const comparisons = [
     title: "BrightSign vs interlupe for synchronized video walls",
     description: "Choosing between BrightSign and a Raspberry Pi video wall? Compare interactive presentations, looping clips, hardware and how you prepare each screen.",
     summary: "Interactive video walls or a fixed loop across several screens?",
-    intro: "BrightSign lets you combine synchronized video with interactive events in a presentation. interlupe focuses on one repeating clip per screen. The software is free, whether you use one Raspberry Pi or a set of sixteen.",
+    intro: "BrightSign lets you combine synchronized video with interactive events in a presentation. interlupe focuses on one repeating clip per screen. The software is free for every screen.",
     rows: [
       ["Players", "Compatible BrightSign hardware", "Raspberry Pi Zero 2 W"],
       ["Setup", "Author and publish a presentation", "Assign clips on a Mac and write the cards"],

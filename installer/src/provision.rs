@@ -292,14 +292,14 @@ pub struct PlannedImage {
     pub(crate) video: Clip,
 }
 
+// Private Wi-Fi assigns 10.42.0.<rank>. Management DHCP starts at .200.
+pub const PRIVATE_PLAYER_ADDRESSES: usize = 199;
+
 pub fn prepare(
     request: ExportRequest,
     progress: &impl Fn(String),
 ) -> Result<(Batch, BTreeMap<Board, Base>)> {
-    ensure!(
-        (1..=16).contains(&request.players.len()),
-        "choose 1–16 players"
-    );
+    ensure!(!request.players.is_empty(), "choose at least one player");
     let offline = matches!(request.network, Network::Offline);
     let previous = request.dashboard.as_ref().and_then(|d| d.previous.as_ref());
     let identity = if request.dashboard.is_some() {
@@ -358,6 +358,10 @@ pub fn prepare(
         ensure!(
             request.players.len() >= 2,
             "private Wi-Fi requires multiple players"
+        );
+        ensure!(
+            request.players.len() <= PRIVATE_PLAYER_ADDRESSES,
+            "Private Wi-Fi has only {PRIVATE_PLAYER_ADDRESSES} player addresses. Use an existing Wi-Fi network or Ethernet."
         );
         let key = match &identity {
             Some((_, c)) => c.wifi.clone().context("Missing private Wi-Fi key")?,

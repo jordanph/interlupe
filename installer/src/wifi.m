@@ -80,7 +80,7 @@ int join_private(const char *prefix, const char *password) {
         for (CWNetwork *n in networks) {
             if (![n.ssid hasPrefix:start] || ![n supportsSecurity:kCWSecurityWPA2Personal]) continue;
             NSInteger rank = [[n.ssid substringFromIndex:start.length] integerValue];
-            if (rank < 1 || rank > 16 || ![n.ssid isEqualToString:[start stringByAppendingFormat:@"%ld",(long)rank]]) continue;
+            if (rank < 1 || rank >= 200 || ![n.ssid isEqualToString:[start stringByAppendingFormat:@"%ld",(long)rank]]) continue;
             if (!best || [n.ssid compare:best.ssid options:NSNumericSearch] == NSOrderedAscending) best = n;
         }
         if (!best) return 3;

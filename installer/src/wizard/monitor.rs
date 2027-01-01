@@ -91,7 +91,7 @@ impl Monitor {
 
 fn hosts(input: &str) -> Option<BTreeSet<String>> {
     let hosts: BTreeSet<_> = input.split_whitespace().map(str::to_owned).collect();
-    ((1..=MAX_PLAYERS).contains(&hosts.len())
+    (!hosts.is_empty()
         && hosts.iter().all(|h| {
             h.len() <= 253
                 && !h.starts_with('-')
@@ -323,7 +323,7 @@ impl Wizard {
 
     fn start_monitor(&mut self, cx: &mut Context<Self>) {
         let Some(hosts) = hosts(&self.monitor.input.read(cx).value()) else {
-            self.monitor.error = Some("Enter 1–16 hostnames or IPv4 addresses.".into());
+            self.monitor.error = Some("Enter one or more hostnames or IPv4 addresses.".into());
             cx.notify();
             return;
         };
@@ -400,6 +400,14 @@ impl Wizard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn monitor_large_installation() {
+        let names: Vec<_> = (0..27).map(super::super::default_player_name).collect();
+        assert_eq!(names[25], "video-z");
+        assert_eq!(names[26], "video-27");
+        assert_eq!(hosts(&names.join(" ")).unwrap().len(), names.len());
+    }
+
     #[test]
     fn parse_hosts_and_status() {
         assert_eq!(hosts("10.42.0.1 video-b.local").unwrap().len(), 2);
