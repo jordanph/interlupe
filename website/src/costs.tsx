@@ -1,4 +1,5 @@
 import React from "react"
+import { ChevronDown } from "lucide-react"
 import { NetworkDiagram } from "./features"
 
 const board = 28.50
@@ -57,41 +58,47 @@ function EstimateNote() {
 }
 
 export function HardwareCosts() {
-  return <section id="cost" className="split">
-    <div>
-      <h2 className="mb-5">Hardware costs</h2>
-      <p className="max-w-sm">The software is free. You’ll need one Raspberry Pi Zero 2 W per screen. You can use a Pi you already own or borrow one.</p>
-      <p className="text-primary text-4xl font-semibold mt-6"><Price amount={board} /></p>
-      <p className="mb-5">Estimated price per Pi · board only</p>
-      <Currency />
-      <img className="mt-7 max-w-full" src="player.svg" width="375" height="231" loading="lazy" alt="Pi Zero 2 W diagram. Insert the microSD on the left. Along the bottom are mini HDMI, USB data and micro USB power, from left to right." />
-    </div>
-    <div>
-      <h3>Raspberry Pi Zero 2 W</h3>
-      <table className="mt-4 mb-7">
-        <caption className="sr-only">Estimated cost of Raspberry Pi boards only</caption>
-        <thead><tr><th scope="col">Screens</th><th scope="col">Boards</th><th scope="col">Board cost</th></tr></thead>
-        <tbody>{counts.map(n => <tr key={n}><th scope="row">{n}</th><td>{n}</td><td><Price amount={board * n} /></td></tr>)}</tbody>
-      </table>
-      <EstimateNote />
-      <a className="inline-block mt-5" href="#compare">Compare with other players</a>
-    </div>
-    <div className="management col-span-full mt-10">
+  return <section id="cost">
+    <h2 className="mb-4">Hardware costs</h2>
+    <p>interlupe is free. You’ll need one Raspberry Pi Zero 2 W per screen.</p>
+    <div className="grid items-center gap-6 md:grid-cols-2 md:gap-12 my-9">
       <div>
-        <h3 id="requirements">What you’ll need</h3>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-primary text-4xl font-semibold leading-tight"><Price amount={board} /></p>
+            <p>Estimated per board, excluding accessories</p>
+          </div>
+          <Currency />
+        </div>
+        <table className="mt-4">
+          <caption className="sr-only">Estimated cost of Raspberry Pi boards only</caption>
+          <thead><tr><th scope="col">Screens</th><th scope="col">Board cost</th></tr></thead>
+          <tbody>{counts.map(n => <tr key={n}><th scope="row">{n}</th><td><Price amount={board * n} /></td></tr>)}</tbody>
+        </table>
+      </div>
+      <img className="justify-self-center max-w-full" src="player.svg" width="375" height="231" loading="lazy" alt="Pi Zero 2 W diagram. Insert the microSD on the left. Along the bottom are mini HDMI, USB data and micro USB power, from left to right." />
+    </div>
+    <details>
+      <summary>What you’ll need <ChevronDown size={20} /></summary>
+      <div id="requirements" className="management mt-6">
         <dl>
           <dt>For each screen</dt>
-          <dd>One Raspberry Pi Zero 2 W, a microSD card, a mini HDMI to HDMI cable and an HDMI display or projector. Use a micro USB cable with a 5 V, 2 A USB port or a separate micro USB power supply. The prices above cover the Pi only.</dd>
+          <dd>One Raspberry Pi Zero 2 W, a microSD card, a mini HDMI to HDMI cable and an HDMI display or projector. Use a micro USB cable with a 5 V, 2 A USB port or a separate micro USB power supply.</dd>
           <dt>For setup</dt>
           <dd>An Apple silicon Mac, a microSD card reader and internet access for the first download.</dd>
           <dt>Video files</dt>
-          <dd>Full HD H.264 MP4 up to 30 fps. The installer checks your files before writing the cards. <a href="video.html">See export settings</a>.</dd>
+          <dd>Full HD H.264 MP4 up to 30 fps. <a href="video.html">See export settings</a>.</dd>
           <dt>No router required</dt>
-          <dd>One screen works offline. For multiple screens, one Pi can create a private Wi-Fi network that the others join automatically. Your videos stay on the cards. You can also use <a href="network.html">existing Wi-Fi or Ethernet</a>.</dd>
+          <dd>One screen works offline. Multiple players can create their own private Wi-Fi network or use <a href="network.html">existing Wi-Fi or Ethernet</a>.</dd>
         </dl>
+        <NetworkDiagram />
       </div>
-      <NetworkDiagram />
-    </div>
+    </details>
+    <details>
+      <summary>How we estimate prices <ChevronDown size={20} /></summary>
+      <EstimateNote />
+    </details>
+    <a className="inline-block mt-5" href="#compare">Compare with other players</a>
   </section>
 }
 
