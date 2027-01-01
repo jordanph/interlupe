@@ -6,7 +6,7 @@
 
 <p align="center">
   Loop video on one screen or keep up to 16 screens in sync.<br>
-  Free software for Raspberry Pi Zero 2 W.
+  Free and open-source software for Raspberry Pi Zero 2 W.
 </p>
 
 <p align="center">
@@ -133,3 +133,8 @@ base images, exported cards, hardware evidence, versioned releases and Docker
 volumes. Rebuild the site with `cd website && npm ci && npm run build`.
 
 </details>
+
+## License
+
+interlupe is released under the [MIT License](LICENSE). Third-party libraries,
+tools and firmware retain their own licenses.

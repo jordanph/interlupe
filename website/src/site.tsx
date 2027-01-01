@@ -8,6 +8,8 @@ import React from "react"
 import { Download, ArrowRight, ChevronDown, Film, MemoryStick, MonitorPlay } from "lucide-react"
 import { Button } from "./components/ui/button"
 
+const repository = "https://github.com/jordanph/interlupe"
+
 const steps = [
   [Film, "Choose videos", "Open interlupe on your Mac and pick a video for each screen."],
   [MemoryStick, "Set up", "Follow the prompts to save the video and player software to a microSD card for each screen."],
@@ -20,7 +22,7 @@ function Home({ download }: { download: string }) {
       <h1>Free video sync<br /><em>for up to 16 screens.</em></h1>
       <p>Loop a film on one screen or keep several in sync.<br />
         You supply <a className="underline underline-offset-4 hover:text-primary" href="#cost">one Raspberry Pi Zero 2 W per screen and accessories</a>.<br />
-        No subscriptions or per-screen fees.</p>
+        <a className="underline underline-offset-4 hover:text-primary" href={repository}>Open source on GitHub</a>. No subscriptions or per-screen fees.</p>
       <DownloadButton download={download} />
       <a className="more" href="#how">See how it works <ChevronDown size={16}/></a>
     </div>
@@ -159,6 +161,7 @@ export function Site({ page, canonical, download }: { page: Page, canonical?: st
         <a href="help.html">Help</a>
         <a href="faq.html">FAQ</a>
         <a href="./#compare">Compare players</a>
+        <a href={repository}>GitHub</a>
       </footer>
     </body>
   </html>

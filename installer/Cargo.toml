@@ -3,6 +3,7 @@ name = "video-sync-installer"
 version = "0.2.3"
 edition = "2024"
 description = "Prepare SD card images for video-sync players"
+license = "MIT"
 publish = false
 
 [dependencies]
