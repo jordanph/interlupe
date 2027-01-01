@@ -1,5 +1,5 @@
 import React from "react"
-import { Camera, Monitor, Wifi, Zap } from "lucide-react"
+import { Monitor, Wifi, Zap } from "lucide-react"
 
 export function Features() {
   return <>
@@ -44,7 +44,7 @@ export function Demonstrations() {
     <h2>Inside an installation</h2>
     <div className="pair">
       <div>
-        <div className="placeholder"><Camera/>Installation photo placeholder</div>
+        <img src="installation.jpg" width="1280" height="560" loading="lazy" alt="Raspberry Pi Zero 2 W mounted behind a monitor with power and HDMI cables connected" />
         <h3>Behind the screen</h3>
         <p>The Raspberry Pi Zero 2 W measures just 65 × 30 mm. Leave space for the mini HDMI and micro USB plugs, and keep the card slot accessible for changing films.</p>
       </div>

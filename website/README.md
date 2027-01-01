@@ -57,6 +57,6 @@ Check the linked vendor documentation when updating comparisons.
 
 The help pages are generated from the topics in `src/help.tsx`.
 The gallery scenes in `public/loop.webp` and `public/sync.webp` are generated
-illustrations. Replace the two placeholders in `src/features.tsx` with a
-photo of the mounted player and footage of two real displays during playback.
-Keep their captions accurate and use a poster with on-demand video loading.
+illustrations. Replace the video placeholder in `src/features.tsx` with
+footage of two real displays during playback.
+Keep the caption accurate and use a poster with on-demand video loading.
