@@ -1,41 +1,78 @@
-# interlupe
+<p align="center">
+  <a href="https://interlupe.com/"><img src="website/public/icon.svg" width="88" alt="interlupe home"></a>
+</p>
 
-interlupe plays looping videos across Raspberry Pi displays. Each player
-decodes its own file and shares timing over the local network. A single player
-can run offline. In a two-player set, one player can start on its own and the
-second joins the running timeline.
+<h1 align="center">interlupe</h1>
 
-To keep the cost per screen low, interlupe targets the **Raspberry Pi Zero 2 W**.
-Its built-in Wi-Fi lets players sync without extra network hardware.
+<p align="center">
+  Loop video on one screen or keep up to 16 screens in sync.<br>
+  Free software for Raspberry Pi Zero 2 W.
+</p>
 
-## Prepare a set of displays
+<p align="center">
+  <strong><a href="https://interlupe.com/">interlupe.com</a></strong> &nbsp;·&nbsp;
+  <a href="https://interlupe.com/setup.html">Setup guide</a> &nbsp;·&nbsp;
+  <a href="https://interlupe.com/help.html">Help</a> &nbsp;·&nbsp;
+  <a href="#build-from-source">Build from source</a>
+</p>
 
-1. Gather one Pi, microSD card, HDMI display and power supply per player.
-   Choose **Private Wi-Fi** for router-free playback. One player hosts the
-   network automatically. You can also use existing 2.4 GHz Wi-Fi or Ethernet.
-   A Zero 2 W needs a supported USB adapter for Ethernet.
-2. Export one H.264 MP4 per display at a constant 23.976, 24, 25, 29.97 or 30 fps,
-   up to 1920 × 1080,
-   with 8-bit 4:2:0 video and no B-frames. Start on a keyframe at timestamp
-   zero and include a keyframe at least every two seconds.
-   The maximum group sizes in rate order are 47, 48, 50, 59 and 60 frames.
-   Give every video the same frame rate and frame count. For HDMI sound, include one
-   mono or stereo AAC or MP3 track. Each Pi plays its own soundtrack.
-   For a single sound source, export the other videos without audio.
-3. In interlupe, assign each player a name and video.
-   Configure the network, then choose direct card writing or image export.
-   A download-enabled build fetches and verifies the software
-   and saves it for offline use. Development builds can use local images.
-4. Review the assignments before writing. **Writing erases the selected disk.**
-   Keep exported images private because they can contain network credentials.
-   Insert each card, connect HDMI and power up the players.
+<p align="center">
+  <img src="website/public/loop.webp" width="49%" alt="Ocean waves projected onto a gallery wall">
+  <img src="website/public/sync.webp" width="49%" alt="A single orange ink pattern spanning three synchronised screens">
+  <br>
+  <em>Gallery concepts showing a single projection and a three-screen panorama.</em>
+</p>
 
-See the [installer guide](installer/README.md) for network testing, replacing
-cards and verifying writes. The [hardware checklist](image/README.md#first-hardware-checks)
-covers first boot and recovery.
+Each screen has its own Raspberry Pi and a copy of its video on a microSD card.
+The players share timing over the local network, so you can disconnect
+your Mac after setup.
 
-For SSH access, the live monitor, log collection and temporary player builds,
-see [Developer Mode](docs/developer-mode.md).
+- **One screen** can loop offline. Playback starts when you switch on the power.
+- **Multiple screens** can show different films or [parts of a panorama](https://interlupe.com/video.html#panorama).
+  In a two-screen installation, either player can start alone and the other joins the loop in progress.
+- **Dashboard** lets you [check players and control playback](https://interlupe.com/dashboard.html)
+  from your Mac. You can also [send updates](docs/network-updates.md) during playback and schedule a restart for after the show.
+
+## Quick start
+
+[Download interlupe for Mac](https://interlupe.com/) and have a microSD card reader handy.
+You'll need an Apple silicon Mac and internet access for the first download.
+
+**For each screen**, gather a Raspberry Pi Zero 2 W, a microSD card, a mini HDMI
+to HDMI cable, a 5 V / 2 A micro USB power supply and an HDMI display or projector.
+
+> [!WARNING]
+> Writing a card erases the selected disk. Check the disk name and capacity first.
+> Keep exported images private because they can contain network credentials.
+
+1. **Choose your videos.** Add one player per screen, name it and select its
+   H.264 MP4. Use the same frame rate and frame count for every video.
+2. **Choose a network.** For one offline screen, skip networking. For multiple
+   screens, choose **Private Wi-Fi** and one Pi will host the network automatically.
+   You can also use [existing 2.4 GHz Wi-Fi or Ethernet](https://interlupe.com/network.html).
+   Ethernet requires a supported USB adapter.
+3. **Prepare the cards.** Review each assignment, then write the cards directly
+   or export one image per player. The app verifies the downloaded player software
+   and saves it for offline use.
+4. **Start playback.** Insert each card into its Pi, connect HDMI and switch on the power.
+
+See the [illustrated setup guide](https://interlupe.com/setup.html) for a walkthrough,
+the [installer guide](installer/README.md) for card replacement and verification,
+and the [hardware checklist](image/README.md#first-hardware-checks) for first boot and recovery.
+
+## Video settings
+
+| Setting | Requirement |
+| --- | --- |
+| File | H.264 MP4, up to 1920 × 1080 |
+| Encoding | 8-bit 4:2:0, no B-frames |
+| Frame rate | Constant 23.976, 24, 25, 29.97 or 30 fps |
+| Keyframes | Start with a keyframe at timestamp zero, then at least every two seconds |
+| Maximum GOP | 47 frames at 23.976 fps, 48 at 24, 50 at 25, 59 at 29.97, 60 at 30 |
+| HDMI audio | Optional single mono or stereo track, AAC or MP3 |
+
+Each Pi plays its own soundtrack. For a single sound source, export the other
+videos without audio. See [video export examples](https://interlupe.com/video.html).
 
 ## Build from source
 
@@ -58,6 +95,9 @@ before publishing.
 
 ## Development
 
+See [Developer Mode](docs/developer-mode.md) for SSH access, the live monitor,
+log collection and temporary player builds.
+
 | Area | Where to start |
 | --- | --- |
 | Rust player, coordination and decoding | [Runtime guide](docs/rust.md) and [source](src/) |
@@ -74,7 +114,9 @@ separately for Raspberry Pi OS development. See [hardware results](docs/archive/
 for recorded tests. Measuring visible synchronisation across displays still
 requires a physical test.
 
-## Reclaim disk space
+<details>
+<summary>Reclaim disk space after development</summary>
+
 
 Run cleanup commands after builds and tests finish. Preview commands with
 `make -n clean-all`.
@@ -89,3 +131,5 @@ Run cleanup commands after builds and tests finish. Preview commands with
 These commands keep the bundled Mac app, downloaded source archives, media,
 base images, exported cards, hardware evidence, versioned releases and Docker
 volumes. Rebuild the site with `cd website && npm ci && npm run build`.
+
+</details>
