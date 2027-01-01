@@ -1,4 +1,5 @@
 import React from "react"
+import { NetworkDiagram } from "./features"
 
 const board = 28.50
 const lupa = 329
@@ -58,10 +59,11 @@ function EstimateNote() {
 export function HardwareCosts() {
   return <section id="cost" className="split">
     <div>
-      <h2 className="mb-5">Build your installation</h2>
-      <p className="max-w-sm">The software is free, with no subscription or per-screen fees. Use one Raspberry Pi Zero 2 W per screen.</p>
+      <h2 className="mb-5">You supply the hardware</h2>
+      <p className="max-w-sm">When rent and groceries take up more of your budget, there’s less left to make and show your work. That’s why the Mac app, Dashboard and Pi player are all free.</p>
+      <p className="max-w-sm mt-4">You’ll need one Raspberry Pi Zero 2 W for each screen. You can use one you already own or borrow one.</p>
       <p className="text-primary text-4xl font-semibold mt-6"><Price amount={board} /></p>
-      <p className="mb-5">Per screen · board only</p>
+      <p className="mb-5">Estimated price per Pi · board only</p>
       <Currency />
       <img className="mt-7 max-w-full" src="player.svg" width="375" height="231" loading="lazy" alt="Pi Zero 2 W diagram. Insert the microSD on the left. Along the bottom are mini HDMI, USB data and micro USB power, from left to right." />
     </div>
@@ -72,10 +74,24 @@ export function HardwareCosts() {
         <thead><tr><th scope="col">Screens</th><th scope="col">Boards</th><th scope="col">Board cost</th></tr></thead>
         <tbody>{counts.map(n => <tr key={n}><th scope="row">{n}</th><td>{n}</td><td><Price amount={board * n} /></td></tr>)}</tbody>
       </table>
-      <h3>What else you’ll need</h3>
-      <p>Reuse a microSD card, micro USB power supply and mini HDMI to HDMI cable for each screen. These accessories are excluded from the prices above.</p>
       <EstimateNote />
       <a className="inline-block mt-5" href="#compare">Compare with other players</a>
+    </div>
+    <div className="management col-span-full mt-10">
+      <div>
+        <h3 id="requirements">What you’ll need</h3>
+        <dl>
+          <dt>For each screen</dt>
+          <dd>One Raspberry Pi Zero 2 W, a microSD card, a micro USB power supply, a mini HDMI to HDMI cable and an HDMI display or projector. The prices above cover the Pi only.</dd>
+          <dt>For setup</dt>
+          <dd>An Apple silicon Mac, a microSD card reader and internet access for the first download.</dd>
+          <dt>Video files</dt>
+          <dd>Full HD H.264 MP4 up to 30 fps. The installer checks your files before writing the cards. <a href="video.html">See export settings</a>.</dd>
+          <dt>No router required</dt>
+          <dd>One screen works offline. For multiple screens, one Pi can create a private Wi-Fi network that the others join automatically. Your videos stay on the cards. You can also use <a href="network.html">existing Wi-Fi or Ethernet</a>.</dd>
+        </dl>
+      </div>
+      <NetworkDiagram />
     </div>
   </section>
 }

@@ -2,6 +2,7 @@ import React from "react"
 import { ChevronDown } from "lucide-react"
 
 const questions = [
+  ["Is all of interlupe free?", "Yes. The Mac app, Dashboard and Raspberry Pi player are free to download and use, from one screen to sixteen. There’s no subscription or per-screen fee. You supply the hardware, including one Raspberry Pi Zero 2 W per screen."],
   ["Can each screen show a different video?", "Yes. Each player reads its own file. You can split a panorama into separate clips before importing them, or show entirely different scenes of the same length."],
   ["Does my Mac have to stay connected?", "No. Once the cards are ready, the Raspberry Pis handle playback. They exchange timing information over the local network. The videos stay on the cards."],
   ["Can I run a single screen offline?", "Yes. Add one player and leave Dashboard networking and Developer Mode off to skip network setup. The Pi starts looping its video as soon as it boots."],

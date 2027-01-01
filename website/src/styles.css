@@ -16,19 +16,14 @@
   nav a:hover, footer a:hover, summary:hover, em, article a { color: var(--color-primary); }
   .hero { text-align: center; padding: clamp(58px, 6vw, 100px) 0 clamp(56px, 5.5vw, 88px); }
   h1, h2, h3 { font-weight: 600; letter-spacing: -.032em; line-height: 1.1; text-wrap: balance; }
-  .hero h1 { font-size: clamp(36px, min(11.3vw, 7.2vw + 20px), 100px); letter-spacing: -.044em; line-height: 1.02; }
+  .hero h1 { font-size: clamp(30px, min(10.4vw, 7.2vw + 20px), 100px); letter-spacing: -.044em; line-height: 1.02; }
   em { font-style: normal; }
   p, dd { color: #acb3b1; line-height: 1.6; }
   .hero p { font-size: clamp(17px, 1.55vw, 21px); margin: 26px auto 32px; letter-spacing: -.01em; text-wrap: balance; }
-  figure { display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(5px, 1.2vw, 18px); position: relative; margin-bottom: 8vw; }
-  figure::before { content: ""; position: absolute; inset: -50% -4%; background: radial-gradient(ellipse, #23574366, transparent 70%); pointer-events: none; }
-  .display { position: relative; overflow: hidden; aspect-ratio: 16/9; border-radius: 12px; border: 5px solid #101212; box-shadow: 0 0 0 1px #ffffff36, 0 18px 36px #0009; }
-  .display img { position: absolute; width: 300%; max-width: none; height: 100%; filter: saturate(.73); }
-  .display span { position: absolute; bottom: 6%; left: 4%; background: #030908cc; font: 500 clamp(9px, 1vw, 13px) ui-monospace, monospace; display: flex; align-items: center; gap: 8px; padding: 5px 9px; border-radius: 5px; }
-  i { background: #80efb4; border-radius: 100%; width: 7px; height: 7px; }
   section, footer { border-top: 1px solid #292d2c; }
   footer a { gap: 7px; }
   section { padding: 72px 0; }
+  #features { padding-top: 0; border-top: 0; }
   h2 { font-size: clamp(32px, 3.4vw, 46px); margin-bottom: 42px; }
   h3 { font-size: 23px; margin-bottom: 12px; }
   .split { display: grid; grid-template-columns: 40% 1fr; }
@@ -56,10 +51,6 @@
     nav { gap: 14px; font-size: 13px; }
     .brand { gap: 7px; font-size: 18px; }
     .brand img { width: 28px; }
-    .display { border-width: 2px; border-radius: 5px; }
-    .display span { gap: 4px; padding: 2px 4px; font-size: min(2vw, 10px); }
-    i { width: 4px; height: 4px; }
-    figure { margin-bottom: 64px; }
     .hero [data-slot=button] { font-size: 14px; padding-inline: 3.5vw; }
   }
   @media (max-width: 370px) {
@@ -113,8 +104,8 @@ footer { flex-wrap: wrap; height: auto; padding-block: 36px; gap: 20px; }
 nav .nav-download { color: var(--color-primary); border: 1px solid #527665; border-radius: 30px; padding: 8px 16px; }
 nav .nav-download:hover { color: #090b0b; background: var(--color-primary); }
 .more { display: inline-flex; align-items: center; gap: 6px; margin-top: 24px; }
-.more, .pair a, #requirements a { color: var(--color-primary); }
-.more:hover, .pair a, #requirements a { text-decoration: underline; text-underline-offset: 4px; }
+.more, .pair a { color: var(--color-primary); }
+.more:hover, .pair a { text-decoration: underline; text-underline-offset: 4px; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; }
 .pair img, .placeholder { border-radius: 14px; margin-bottom: 28px; }
 .pair h2 { margin-bottom: 16px; }

@@ -11,31 +11,19 @@ import { Button } from "./components/ui/button"
 const steps = [
   [Film, "Assign your videos", "Add a player for each screen in the Mac app. Choose a clip for each one and the installer checks that the frame counts match."],
   [MemoryStick, "Prepare the cards", "Choose a network for multiple screens. Write a microSD card for each player. The installer verifies every card before ejecting it."],
-  [MonitorPlay, "Power on", "Connect each Raspberry Pi to its screen over HDMI and switch it on. Playback starts automatically."],
+  [MonitorPlay, "Power on", "Connect each Pi to its screen via HDMI and switch it on. You can leave your Mac at home. Playback starts automatically, even after a power cut. If one player restarts, it catches up with the others."],
 ] as const
-
-function Preview() {
-  return <figure aria-label="Illustration of three players showing a continuous forest panorama at the same timecode">
-    {[0, 1, 2].map(i => <div key={i} aria-hidden="true">
-      <div className="display">
-        <img src="forest-2160.webp" srcSet="forest-1088.webp 1088w, forest-2160.webp 2160w"
-          sizes="(max-width: 1200px) 94vw, 1160px" width="2160" height="405" alt=""
-          fetchPriority="high" style={{ left: `-${i * 100}%` }} />
-        <span><i />00:01:24:12</span>
-      </div>
-    </div>)}
-  </figure>
-}
 
 function Home({ download }: { download: string }) {
   return <>
     <div className="hero">
-      <h1>Multiple screens.<br /><em>One timeline.</em></h1>
-      <p>Loop a film or sync up to 16 screens in a gallery, museum or exhibition.<br className="hidden sm:block" /> Free Mac software and one Raspberry Pi Zero 2 W per screen.</p>
+      <h1>Free video sync<br /><em>for up to 16 screens.</em></h1>
+      <p><strong className="text-white">All interlupe software is free.</strong> No subscriptions or per-screen fees.<br />
+        You supply <a className="underline underline-offset-4 hover:text-primary" href="#cost">one Raspberry Pi Zero 2 W per screen and accessories</a>.<br />
+        Add your videos, plug in your players and show your art.</p>
       <DownloadButton download={download} />
       <a className="more" href="#how">See how it works <ChevronDown size={16}/></a>
     </div>
-    <Preview />
     <Features />
     <section id="how">
       <h2>How it works</h2>
@@ -60,16 +48,6 @@ function Home({ download }: { download: string }) {
     </section>
     <HardwareCosts />
     <Demonstrations />
-    <section id="requirements" className="split">
-      <h2>Requirements</h2>
-      <dl>
-        <dt>Setup</dt><dd>An Apple silicon Mac, a microSD card reader and internet access for the first download.</dd>
-        <dt>Per screen</dt><dd>One <a href="#cost">Pi Zero 2 W with accessories</a> and an HDMI display or projector.</dd>
-        <dt>Network</dt><dd>Optional for one screen. For multiple screens, choose <a href="network.html">private Wi-Fi, existing Wi-Fi or Ethernet</a>.</dd>
-        <dt>Video</dt><dd>Full HD H.264 MP4 up to 30 fps. The installer checks your files before writing the cards. <a href="video.html">See export settings</a>.</dd>
-      </dl>
-    </section>
-
     <section id="faq" className="split">
       <h2>FAQ</h2>
       <FAQ />
@@ -85,8 +63,8 @@ function Home({ download }: { download: string }) {
 
 function DownloadButton({ download }: { download: string }) {
   return <div className="download">
-    <Button asChild><a href={download} download><Download />Download for Mac</a></Button>
-    <small>Free preview for Apple silicon Macs</small>
+    <Button asChild><a href={download} download><Download />Download free for Mac</a></Button>
+    <small>Preview release for Apple silicon Macs</small>
   </div>
 }
 
