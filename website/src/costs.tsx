@@ -59,9 +59,8 @@ function EstimateNote() {
 export function HardwareCosts() {
   return <section id="cost" className="split">
     <div>
-      <h2 className="mb-5">You supply the hardware</h2>
-      <p className="max-w-sm">When rent and groceries take up more of your budget, there’s less left to make and show your work. That’s why the Mac app, Dashboard and Pi player are all free.</p>
-      <p className="max-w-sm mt-4">You’ll need one Raspberry Pi Zero 2 W for each screen. You can use one you already own or borrow one.</p>
+      <h2 className="mb-5">Hardware costs</h2>
+      <p className="max-w-sm">The software is free. You’ll need one Raspberry Pi Zero 2 W per screen. You can use a Pi you already own or borrow one.</p>
       <p className="text-primary text-4xl font-semibold mt-6"><Price amount={board} /></p>
       <p className="mb-5">Estimated price per Pi · board only</p>
       <Currency />
@@ -82,7 +81,7 @@ export function HardwareCosts() {
         <h3 id="requirements">What you’ll need</h3>
         <dl>
           <dt>For each screen</dt>
-          <dd>One Raspberry Pi Zero 2 W, a microSD card, a micro USB power supply, a mini HDMI to HDMI cable and an HDMI display or projector. The prices above cover the Pi only.</dd>
+          <dd>One Raspberry Pi Zero 2 W, a microSD card, a mini HDMI to HDMI cable and an HDMI display or projector. Use a micro USB cable with a 5 V, 2 A USB port or a separate micro USB power supply. The prices above cover the Pi only.</dd>
           <dt>For setup</dt>
           <dd>An Apple silicon Mac, a microSD card reader and internet access for the first download.</dd>
           <dt>Video files</dt>

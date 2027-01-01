@@ -1,6 +1,6 @@
 import { FAQ } from "./faq"
 import { Screenshot, DashboardGuide } from "./guide"
-import { Features, Demonstrations } from "./features"
+import { Features, Installation } from "./features"
 import { HelpPage, type Topic } from "./help"
 import { HardwareCosts } from "./costs"
 import { CompareLinks, ComparisonPage, type Comparison } from "./comparisons"
@@ -9,22 +9,23 @@ import { Download, ArrowRight, ChevronDown, Film, MemoryStick, MonitorPlay } fro
 import { Button } from "./components/ui/button"
 
 const steps = [
-  [Film, "Assign your videos", "Add a player for each screen in the Mac app. Choose a clip for each one and the installer checks that the frame counts match."],
-  [MemoryStick, "Prepare the cards", "Choose a network for multiple screens. Write a microSD card for each player. The installer verifies every card before ejecting it."],
-  [MonitorPlay, "Power on", "Connect each Pi to its screen via HDMI and switch it on. You can leave your Mac at home. Playback starts automatically, even after a power cut. If one player restarts, it catches up with the others."],
+  [Film, "Choose videos", "Open interlupe on your Mac and pick a video for each screen."],
+  [MemoryStick, "Set up", "Follow the prompts to save the video and player software to a microSD card for each screen."],
+  [MonitorPlay, "Plug in", "Insert each card into its Pi, connect HDMI and switch on the power. Playback starts automatically."],
 ] as const
 
 function Home({ download }: { download: string }) {
   return <>
     <div className="hero">
       <h1>Free video sync<br /><em>for up to 16 screens.</em></h1>
-      <p><strong className="text-white">All interlupe software is free.</strong> No subscriptions or per-screen fees.<br />
+      <p>Loop a film on one screen or keep several in sync.<br />
         You supply <a className="underline underline-offset-4 hover:text-primary" href="#cost">one Raspberry Pi Zero 2 W per screen and accessories</a>.<br />
-        Add your videos, plug in your players and show your art.</p>
+        No subscriptions or per-screen fees.</p>
       <DownloadButton download={download} />
       <a className="more" href="#how">See how it works <ChevronDown size={16}/></a>
     </div>
     <Features />
+    <Installation />
     <section id="how">
       <h2>How it works</h2>
       <div className="grid gap-9 md:grid-cols-3">
@@ -37,9 +38,9 @@ function Home({ download }: { download: string }) {
     </section>
     <section className="management">
       <div>
-        <h2>Run the show from your Mac</h2>
-        <p>Open <a href="setup.html#dashboard">Dashboard</a> to check player health, pause every screen or jump to a point in the loop. The players keep looping when you close the app.</p>
-        <p><a href="setup.html#updates">Send software updates</a> over the network while videos keep playing. Schedule the restart for after the show without removing any cards.</p>
+        <h2>Playback controls</h2>
+        <p>Open <a href="setup.html#dashboard">Dashboard</a> on your Mac to check each player, pause all screens or skip to any point in the loop.</p>
+        <p><a href="setup.html#updates">Send software updates</a> while videos play and schedule a restart for after the show.</p>
       </div>
       <div>
         <Screenshot name="dashboard" alt="Dashboard with two example players and playback controls" />
@@ -47,7 +48,6 @@ function Home({ download }: { download: string }) {
       </div>
     </section>
     <HardwareCosts />
-    <Demonstrations />
     <section id="faq" className="split">
       <h2>FAQ</h2>
       <FAQ />

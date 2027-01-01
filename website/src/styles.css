@@ -107,11 +107,10 @@ nav .nav-download:hover { color: #090b0b; background: var(--color-primary); }
 .more, .pair a { color: var(--color-primary); }
 .more:hover, .pair a { text-decoration: underline; text-underline-offset: 4px; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; }
-.pair img, .placeholder { border-radius: 14px; margin-bottom: 28px; }
+.pair img { border-radius: 14px; margin-bottom: 28px; }
 .pair h2 { margin-bottom: 16px; }
 .pair p { max-width: 54ch; }
-.placeholder, .diagram { background: #101715; color: #bcf5d6; display: flex; align-items: center; justify-content: center; border-radius: 14px; }
-.placeholder { aspect-ratio: 16/7; gap: 12px; border: 1px dashed #41554b; flex-direction: column; color: #acb3b1; }
+.diagram { background: #101715; color: #bcf5d6; display: flex; align-items: center; justify-content: center; border-radius: 14px; }
 .diagram { padding: 38px 4%; font-size: 14px; background: radial-gradient(ellipse, #1c352c, #0e1513); }
 .chain, .wireless { display: grid; justify-items: center; gap: 8px; }
 .chain b { border: 1px solid #77ac92; padding: 10px clamp(8px, 2vw, 30px); border-radius: 8px; color: white; background: #0f1b16; }
